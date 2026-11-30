@@ -13,6 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 旧版 mingw-w64 头文件没有 TOUCHEVENTF_CANCEL（真 SDK 的 winuser.h 有）；
+ * 值 0x0080 按 MSDN TOUCHEVENTF_* 定义补齐。 */
+#ifndef TOUCHEVENTF_CANCEL
+#define TOUCHEVENTF_CANCEL 0x0080
+#endif
+
 /* ------------------------------------------------------------------ 动作 -- */
 
 /* um_toast_action / um_toast_cb / um_toast_win 见 um_toast_win32.h */
