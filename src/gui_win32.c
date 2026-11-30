@@ -55,7 +55,12 @@ static void copy_mount(HWND owner, char letter)
     HGLOBAL mem;
     void *dst;
     path[0] = letter;
-    if (!OpenClipboard(owner)) return;
+    /* 剪贴板被其他程序占住时静默失败会让“复制路径”看起来毫无反应；
+     * 给一条错误通知而不是什么都不做。 */
+    if (!OpenClipboard(owner)) {
+        um_gui_win_notice("复制失败", "剪贴板被其他程序占用，请稍后重试", 3);
+        return;
+    }
     mem = GlobalAlloc(GMEM_MOVEABLE, sizeof path);
     if (mem) {
         dst = GlobalLock(mem);
@@ -239,11 +244,16 @@ static LRESULT CALLBACK listener_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         else if (LOWORD(wp) == UM_TRAY_ID_OTHERS) um_tray_toggle_show_others();
         return 0;
     case WM_SYSCOLORCHANGE:
-    case WM_SETTINGCHANGE: {
+    case WM_SETTINGCHANGE:
+    case WM_DISPLAYCHANGE: {
         um_theme theme;
         um_toast_system_theme(&theme);
         um_toast_win_set_theme(panel, &theme);
         um_toast_win_set_theme(notice, &theme);
+        /* 分辨率/显示器/任务栏变化：可见窗口立刻重锚（隐藏窗口收不到
+         * WM_DPICHANGED，会停在旧坐标直到下一个事件）。 */
+        um_toast_win_reanchor(panel);
+        um_toast_win_reanchor(notice);
         break;
     }
     case WM_CLOSE:

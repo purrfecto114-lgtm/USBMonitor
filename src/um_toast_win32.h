@@ -88,6 +88,10 @@ void um_toast_win_set_ttl(um_toast_win *w, int ttl_ms);
 void um_toast_win_set_show_others(um_toast_win *w, int on);
 /* 扫描中：图标位换成 8 点旋转指示，倒计时条继续走；0 = 恢复正常绘制。 */
 void um_toast_win_set_scanning(um_toast_win *w, int scanning);
+/* 显示器/分辨率/任务栏变化时重锚进当前显示器工作区（WM_DISPLAYCHANGE /
+ * WM_SETTINGCHANGE 宿主转发）。隐藏窗口收不到系统广播，宿主只在可见时
+ * 调用；NULL 安全。 */
+void um_toast_win_reanchor(um_toast_win *w);
 
 /* 窗口句柄（真机冒烟测试直接投递 WM_KEYDOWN/菜单消息用；可为 NULL）。 */
 void *um_toast_win_hwnd(const um_toast_win *w);

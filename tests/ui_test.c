@@ -869,6 +869,31 @@ int main(void)
             CHECK(g_last_act == -1);
         }
 
+        /* 手掌/系统取消（TOUCHEVENTF_CANCEL）：不得触发任何动作，且会话
+         * 必须完整复位——否则 touch_active 卡死为 1，面板可见期内后续所有
+         * 触摸 DOWN 都被当"第二根手指"丢弃，触摸全灭。先收起面板：
+         * 展开态下 (365,193) 是行区，只有折叠态它才是"打开U盘"按钮。 */
+        um_toast_win_toggle_expand(w2);
+        g_last_act = -1;
+        before = g_n_acts;
+        {
+            int wx, wy;
+            shim_window_geometry(&wx, &wy, NULL, NULL);
+            shim_touch_reset();
+            shim_touch_push(TOUCHEVENTF_DOWN, (wx + 365) * 100, (wy + 193) * 100, 7);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_touch_push(TOUCHEVENTF_CANCEL, (wx + 365) * 100, (wy + 193) * 100, 7);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            CHECK(g_last_act == -1);
+            CHECK(g_n_acts == before);
+            /* 取消后的新会话必须照常命中按钮。 */
+            shim_touch_push(TOUCHEVENTF_DOWN, (wx + 365) * 100, (wy + 193) * 100, 8);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_touch_push(TOUCHEVENTF_UP, (wx + 365) * 100, (wy + 193) * 100, 8);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            CHECK(g_last_act == UM_ACT_OPEN);
+        }
+
         /* 系统把触摸提升成鼠标时不能双触发（触摸会话后 500ms 内的合成
          * WM_LBUTTONUP 必须丢弃）。 */
         g_last_act = -1;

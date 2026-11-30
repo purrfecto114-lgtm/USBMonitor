@@ -101,6 +101,7 @@ typedef unsigned long ULONG_PTR;
 #define TOUCHEVENTF_DOWN  0x0001
 #define TOUCHEVENTF_MOVE  0x0002
 #define TOUCHEVENTF_UP    0x0004
+#define TOUCHEVENTF_CANCEL 0x0080
 typedef struct {
     LONG x, y;
     DWORD dwID;

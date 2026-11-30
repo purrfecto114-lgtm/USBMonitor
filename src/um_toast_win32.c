@@ -834,6 +834,21 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
                     w->touch_moved = 1;
                     KillTimer(hw, UM_TIMER_LONGPRESS);
                 }
+            } else if (ti[i].dwFlags & TOUCHEVENTF_CANCEL) {
+                /* 手掌/系统取消（TWF_WANTPALM 下真实存在）：绝不触发动作，
+                 * 但必须完整复位会话——否则 touch_active 卡死为 1，后续所有
+                 * 触摸 DOWN 都被当“第二根手指”丢弃，面板直到隐藏前触摸全灭。 */
+                if (!w->touch_active || ti[i].dwID != w->touch_id) continue;
+                w->touch_active = 0;
+                w->touch_up_tick = GetTickCount();
+                KillTimer(hw, UM_TIMER_LONGPRESS);
+                w->state.hover_row = -1;
+                w->state.hover_btn = 0;
+                InvalidateRect(hw, NULL, FALSE);
+                w->touch_long_fired = 0;
+                w->touch_moved = 0;
+                w->touch_scrolling = 0;
+                um_toast_resume(&w->state);
             } else if (ti[i].dwFlags & TOUCHEVENTF_UP) {
                 if (!w->touch_active || ti[i].dwID != w->touch_id) continue;
                 w->touch_active = 0;
@@ -844,6 +859,7 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
                  * 移动会自然恢复）。 */
                 w->state.hover_row = -1;
                 w->state.hover_btn = 0;
+                InvalidateRect(hw, NULL, FALSE);
                 if (!w->touch_long_fired && !w->touch_moved)
                     panel_press(w, w->touch_x, w->touch_y);
                 w->touch_long_fired = 0;
@@ -1222,17 +1238,24 @@ void um_toast_win_update(um_toast_win *w, const um_toast_model *m)
 
 void um_toast_win_show(um_toast_win *w)
 {
+    int was_visible;
     if (!w) return;
-    if (!w->state.visible) {
+    was_visible = w->state.visible;
+    if (!was_visible) {
         w->monitor = current_monitor();
         um_toast_state_init(&w->state, w->state.ttl_ms);
     } else {
         w->state.remaining_ms = w->state.ttl_ms;
     }
     w->state.visible = 1;
-    w->alpha = 0;
-    SetLayeredWindowAttributes(w->hwnd, 0, 0, LWA_ALPHA);
-    SetTimer(w->hwnd, UM_TIMER_FADE, 16, NULL);
+    /* 只有首次显示才淡入：已可见的面板被事件刷新（um_toast_win_update 后
+     * 宿主仍调 show）时重置 alpha=0 会整窗闪一下——先全透明再 130ms 淡回，
+     * 打破原地刷新语义。 */
+    if (!was_visible) {
+        w->alpha = 0;
+        SetLayeredWindowAttributes(w->hwnd, 0, 0, LWA_ALPHA);
+        SetTimer(w->hwnd, UM_TIMER_FADE, 16, NULL);
+    }
     apply_geometry(w);      /* 每次展示都重锚右下角（多屏/分辨率可能变了） */
     SetWindowPos(w->hwnd, w->topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
                  0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1315,6 +1338,13 @@ void um_toast_win_set_scanning(um_toast_win *w, int scanning)
     if (!w) return;
     w->model.scanning = scanning ? 1 : 0;
     w->state.spinner_phase = 0;
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+void um_toast_win_reanchor(um_toast_win *w)
+{
+    if (!w || !w->hwnd) return;
+    apply_geometry(w);
     InvalidateRect(w->hwnd, NULL, FALSE);
 }
 

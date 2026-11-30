@@ -370,9 +370,17 @@ static int run(int argc, char **argv)
         else if (!strcmp(a, "--interval") && i + 1 < argc) {
             char *endp = NULL;
             long v = strtol(argv[++i], &endp, 10);
-            if (endp && *endp == '\0' && v >= 1 && v <= 86400 * 7) interval_s = (int)v;
-            else if (v > 86400 * 7) interval_s = 86400 * 7;
-            else interval_s = 1;
+            /* 常驻守护进程不能容忍非法值静默降级：此前 "30m"/"abc" 会落到
+             * interval_s=1（每秒全量扫描 + 每秒写盘轮转）。非法值直接报错
+             * 退出，让用户当场看到拼写错误。 */
+            if (!endp || *endp != '\0' || v < 1) {
+                win_cli_console_attach();
+                fprintf(stderr,
+                        "usbmon: invalid --interval '%s' (need seconds, 1..604800)\n",
+                        argv[i]);
+                return 2;
+            }
+            interval_s = (v > 86400 * 7) ? 86400 * 7 : (int)v;
         }
         else if (!strcmp(a, "--log") && i + 1 < argc) log_path = argv[++i];
         else if (!strcmp(a, "--hooks") && i + 1 < argc) hooks_path = argv[++i];
