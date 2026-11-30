@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- **触摸屏上所有按钮点不动**：`WM_TOUCH` 的 `TOUCHINPUT.x/y` 是屏幕坐标（物理像素 ×100），此前直接当作客户区坐标去命中测试；面板锚在屏幕右下角、窗口原点非 (0,0)，导致 `um_toast_hit_test` 恒为 `UM_HIT_NONE`——轻点"打开"、行、展开、关闭全部失灵（鼠标消息的 lp 本来就是客户区坐标，所以只有触摸坏）。现在先 `ScreenToClient` 再进命中测试；shim 也补上了 `ScreenToClient` 仿真（此前窗口原点恒为 0，掩盖了该缺陷）。
+- **触摸签名的合成鼠标消息不再无条件丢弃**：该过滤原本用于防止"WM_TOUCH 已触发 + 合成 `WM_LBUTTONUP` 再触发一次"的双触发，但把触控笔、远程桌面、触摸注册失败回退等没有 `WM_TOUCH` 会话的路径也一并丢弃——用笔点触摸屏同样所有按钮失灵。现在只在确实走过触摸会话（活动会话中或抬手后 500ms 内）才丢弃，其余放行当普通鼠标点击。
+
+### Changed
+
+- 触摸抬手时清除遗留的悬停高亮（触摸没有悬停态），避免与鼠标悬停状态互相残留；真实鼠标的下一次移动会自然恢复。
+
 ## [2.6.4] · 2026-11-28
 
 ### Changed

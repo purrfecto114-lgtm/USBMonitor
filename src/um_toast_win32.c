@@ -54,6 +54,8 @@ struct um_toast_win {
     int              touch_moved;
     int              touch_long_fired;
     int              touch_scrolling;
+    DWORD            touch_up_tick;     /* 最近一次 WM_TOUCH UP 时刻（抑制窗口） */
+    int              touch_ever_seen;   /* 本窗口收到过 WM_TOUCH DOWN 才算走过触摸会话 */
 
     /* 展开/收起高度缓动（真 Win32；shim 测试保持瞬时）。 */
     int              anim_from, anim_to, anim_start, animating;
@@ -104,6 +106,19 @@ static int is_touch_mouse(void)
 #else
     return shim_get_extra_info() != 0;
 #endif
+}
+
+/* 触摸签名的合成鼠标消息只该在“确实走过 WM_TOUCH 会话”时丢弃：活动会话
+ * 中，或抬手后 500ms 缓冲内（防止 WM_TOUCH 已触发动作后，尾随的合成
+ * WM_LBUTTONUP 再触发一次）。触控笔 / 远程桌面 / 触摸注册失败的回退路径
+ * 没有 WM_TOUCH——这些合成鼠标消息是唯一输入入口，无条件丢弃会让触摸屏
+ * 上（尤其用笔点时）所有按钮都点不动。 */
+static int suppress_synth_mouse(const struct um_toast_win *w)
+{
+    if (!is_touch_mouse()) return 0;
+    if (!w->touch_ever_seen) return 0;
+    if (w->touch_active) return 1;
+    return (DWORD)(GetTickCount() - w->touch_up_tick) < 500;
 }
 
 /* 传给 make_font 的 DPI：等价于把字号直接乘 ui_factor，避免两套取整。 */
@@ -714,7 +729,7 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         int x = (int)(short)LOWORD(lp), y = (int)(short)HIWORD(lp);
         um_ui_hit hit;
         int row = -1;
-        if (is_touch_mouse()) return 0;
+        if (suppress_synth_mouse(w)) return 0;
         if (!w->tracking) {
             TRACKMOUSEEVENT tme;
             tme.cbSize = sizeof tme;
@@ -775,11 +790,22 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         for (i = 0; i < count; i++) {
-            int x = to_logical(w, ti[i].x / 100);
-            int y = to_logical(w, ti[i].y / 100);
+            int x, y;
+            POINT pt;
+            /* TOUCHINPUT.x/y 是屏幕物理像素 x100（MSDN）：先转客户区坐标，
+             * 再进命中测试。面板锚在屏幕右下角，窗口原点不在 (0,0)，直接把
+             * 屏幕坐标当客户区坐标用会让 um_toast_hit_test 恒为 UM_HIT_NONE
+             * ——触摸下所有按钮都点不动（鼠标消息的 lp 本来就是客户区坐标，
+             * 所以鼠标一直正常，只有触摸坏）。 */
+            pt.x = ti[i].x / 100;
+            pt.y = ti[i].y / 100;
+            ScreenToClient(hw, &pt);
+            x = to_logical(w, pt.x);
+            y = to_logical(w, pt.y);
             if (ti[i].dwFlags & TOUCHEVENTF_DOWN) {
                 if (w->touch_active) continue;      /* 第二根手指忽略 */
                 w->touch_active = 1;
+                w->touch_ever_seen = 1;
                 w->touch_id = ti[i].dwID;
                 w->touch_x = x;
                 w->touch_y = y;
@@ -811,7 +837,13 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
             } else if (ti[i].dwFlags & TOUCHEVENTF_UP) {
                 if (!w->touch_active || ti[i].dwID != w->touch_id) continue;
                 w->touch_active = 0;
+                w->touch_up_tick = GetTickCount();
                 KillTimer(hw, UM_TIMER_LONGPRESS);
+                /* 触摸没有悬停态：抬手清掉遗留的高亮/悬停行，防止上一个
+                 * 鼠标会话的“幽灵 hover”挂在视觉状态上（真鼠标的下一次
+                 * 移动会自然恢复）。 */
+                w->state.hover_row = -1;
+                w->state.hover_btn = 0;
                 if (!w->touch_long_fired && !w->touch_moved)
                     panel_press(w, w->touch_x, w->touch_y);
                 w->touch_long_fired = 0;
@@ -825,7 +857,7 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_LBUTTONUP:
-        if (is_touch_mouse()) return 0;
+        if (suppress_synth_mouse(w)) return 0;
         on_click(w, to_logical(w, (int)(short)LOWORD(lp)),
                  to_logical(w, (int)(short)HIWORD(lp)));
         return 0;
@@ -834,7 +866,7 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         int x = to_logical(w, (int)(short)LOWORD(lp));
         int y = to_logical(w, (int)(short)HIWORD(lp));
         um_ui_hit hit;
-        if (is_touch_mouse()) return 0;
+        if (suppress_synth_mouse(w)) return 0;
         hit = um_toast_hit_test(&w->model, &w->state, w->width, w->height,
                                 x, y);
         if (hit >= UM_HIT_ROW && hit < UM_HIT_ROW + UM_UI_MAX_ROWS)

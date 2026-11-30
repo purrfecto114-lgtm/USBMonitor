@@ -219,6 +219,17 @@ BOOL TrackMouseEvent(TRACKMOUSEEVENT *t) { (void)t; return 1; }
 
 BOOL ClientToScreen(HWND hw, POINT *p) { (void)hw; (void)p; return 1; }
 
+/* 真 Win32 语义：屏幕坐标 - 窗口原点 = 客户区坐标。WM_TOUCH 回归测试
+ * （触摸坐标为屏幕坐标，窗口原点在屏幕右下角）依赖这一换算。 */
+BOOL ScreenToClient(HWND hw, POINT *p)
+{
+    (void)hw;
+    if (!p) return 0;
+    p->x -= g_win_x;
+    p->y -= g_win_y;
+    return 1;
+}
+
 /* 注入的"当前显示器"：默认 1920x1080 屏幕 / 1920x1040 工作区 / 96dpi。 */
 void shim_set_workarea(int w, int h)
 {

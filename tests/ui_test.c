@@ -822,44 +822,74 @@ int main(void)
         CHECK(w2 != NULL);
         um_toast_win_show(w2);
 
-        /* 轻点底部"打开U盘"= 鼠标点击。 */
-        shim_touch_reset();
-        shim_touch_push(TOUCHEVENTF_DOWN, 36500, 19300, 1);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        shim_touch_push(TOUCHEVENTF_UP, 36500, 19300, 1);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        CHECK(g_last_act == UM_ACT_OPEN);
+        /* 轻点底部"打开U盘"= 鼠标点击。触摸坐标是屏幕物理像素 x100
+         * （TOUCHINPUT），面板锚在屏幕右下角、窗口原点非 (0,0)——回归
+         * WM_TOUCH 屏幕坐标未转客户区导致所有按钮命不中的缺陷。 */
+        {
+            int wx, wy;
+            shim_window_geometry(&wx, &wy, NULL, NULL);
+            shim_touch_reset();
+            shim_touch_push(TOUCHEVENTF_DOWN, (wx + 365) * 100, (wy + 193) * 100, 1);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_touch_push(TOUCHEVENTF_UP, (wx + 365) * 100, (wy + 193) * 100, 1);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            CHECK(g_last_act == UM_ACT_OPEN);
+        }
 
         /* 长按行 → 行菜单（不会在抬手时再触发一次打开）。 */
         shim_set_next_menu_result(4);
         g_last_act = -1;
-        shim_touch_reset();
-        shim_touch_push(TOUCHEVENTF_DOWN, 20000, 10000, 2);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        shim_send(TEST_HWND, WM_TIMER, 3, 0);
-        shim_touch_push(TOUCHEVENTF_UP, 20000, 10000, 2);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        CHECK(g_last_act == UM_ACT_EJECT);
+        {
+            int wx, wy;
+            shim_window_geometry(&wx, &wy, NULL, NULL);
+            shim_touch_reset();
+            shim_touch_push(TOUCHEVENTF_DOWN, (wx + 200) * 100, (wy + 100) * 100, 2);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_send(TEST_HWND, WM_TIMER, 3, 0);
+            shim_touch_push(TOUCHEVENTF_UP, (wx + 200) * 100, (wy + 100) * 100, 2);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            CHECK(g_last_act == UM_ACT_EJECT);
+        }
 
-        /* 展开态上下拖动 = 滚动，抬手不误触打开。 */
+        /* 展开态上下拖动 = 滚动，抬手不误触打开。展开后窗口变高、y 重新
+         * 锚定，触摸屏幕坐标要按新原点换算。 */
         um_toast_win_toggle_expand(w2);
         g_last_act = -1;
-        shim_touch_reset();
-        shim_touch_push(TOUCHEVENTF_DOWN, 20000, 20000, 3);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        shim_touch_push(TOUCHEVENTF_MOVE, 20000, 8000, 3);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        shim_touch_push(TOUCHEVENTF_UP, 20000, 8000, 3);
-        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
-        CHECK(um_toast_win_state(w2)->scroll_px == 120);
-        CHECK(g_last_act == -1);
+        {
+            int wx, wy;
+            shim_window_geometry(&wx, &wy, NULL, NULL);
+            shim_touch_reset();
+            shim_touch_push(TOUCHEVENTF_DOWN, (wx + 200) * 100, (wy + 200) * 100, 3);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_touch_push(TOUCHEVENTF_MOVE, (wx + 200) * 100, (wy + 80) * 100, 3);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            shim_touch_push(TOUCHEVENTF_UP, (wx + 200) * 100, (wy + 80) * 100, 3);
+            shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+            CHECK(um_toast_win_state(w2)->scroll_px == 120);
+            CHECK(g_last_act == -1);
+        }
 
-        /* 系统把触摸提升成鼠标时不能双触发。 */
+        /* 系统把触摸提升成鼠标时不能双触发（触摸会话后 500ms 内的合成
+         * WM_LBUTTONUP 必须丢弃）。 */
         g_last_act = -1;
         before = g_n_acts;
         shim_set_extra_info(0xFF515700ULL);
         shim_send(TEST_HWND, WM_LBUTTONUP, 0, (LPARAM)(200 | (100 << 16)));
         CHECK(g_n_acts == before);
+        shim_set_extra_info(0);
+
+        /* 触控笔 / 远程注入回退：没有 WM_TOUCH 会话时，触摸签名的鼠标
+         * 消息是唯一输入入口，必须当普通鼠标点击放行（此前无条件丢弃，
+         * 是触摸屏上"所有按钮失灵"的另一条路径）。 */
+        um_toast_win_destroy(w2);
+        w2 = um_toast_win_new(&mf, &theme, 1, 0, 0, on_action, NULL);
+        CHECK(w2 != NULL);
+        g_last_act = -1;
+        before = g_n_acts;
+        shim_set_extra_info(0xFF515700ULL);
+        shim_send(TEST_HWND, WM_LBUTTONUP, 0, (LPARAM)(365 | (193 << 16)));
+        CHECK(g_last_act == UM_ACT_OPEN);
+        CHECK(g_n_acts == before + 1);
         shim_set_extra_info(0);
         um_toast_win_destroy(w2);
     }

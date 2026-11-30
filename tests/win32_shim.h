@@ -256,6 +256,7 @@ int      SetWindowRgn(HWND hw, HRGN r, BOOL redraw);
 BOOL     SetLayeredWindowAttributes(HWND hw, COLORREF key, BYTE a, DWORD f);
 BOOL     TrackMouseEvent(TRACKMOUSEEVENT *t);
 BOOL     ClientToScreen(HWND hw, POINT *p);
+BOOL     ScreenToClient(HWND hw, POINT *p);
 BOOL     SystemParametersInfoW(UINT a, UINT b, void *c, UINT d);
 int      GetSystemMetrics(int i);
 HDC      GetDC(HWND hw);
