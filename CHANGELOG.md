@@ -3,16 +3,21 @@
 All notable changes to this project are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [2.6.5] · 2026-11-30
 
 ### Fixed
 
 - **触摸屏上所有按钮点不动**：`WM_TOUCH` 的 `TOUCHINPUT.x/y` 是屏幕坐标（物理像素 ×100），此前直接当作客户区坐标去命中测试；面板锚在屏幕右下角、窗口原点非 (0,0)，导致 `um_toast_hit_test` 恒为 `UM_HIT_NONE`——轻点"打开"、行、展开、关闭全部失灵（鼠标消息的 lp 本来就是客户区坐标，所以只有触摸坏）。现在先 `ScreenToClient` 再进命中测试；shim 也补上了 `ScreenToClient` 仿真（此前窗口原点恒为 0，掩盖了该缺陷）。
 - **触摸签名的合成鼠标消息不再无条件丢弃**：该过滤原本用于防止"WM_TOUCH 已触发 + 合成 `WM_LBUTTONUP` 再触发一次"的双触发，但把触控笔、远程桌面、触摸注册失败回退等没有 `WM_TOUCH` 会话的路径也一并丢弃——用笔点触摸屏同样所有按钮失灵。现在只在确实走过触摸会话（活动会话中或抬手后 500ms 内）才丢弃，其余放行当普通鼠标点击。
+- **手掌/系统取消（`TOUCHEVENTF_CANCEL`）完整复位触摸会话**：此前取消事件被忽略，`touch_active` 卡死为 1，面板可见期内后续所有触摸 DOWN 都被当"第二根手指"丢弃（`TWF_WANTPALM` 下手掌误触取消是真实场景）。
+- **`--interval` 非法值改为报错退出**：此前 `--interval 30m`、`abc`、`0` 等非法值静默落入 1 秒一轮——常驻守护进程变成每秒全量扫描 + 每秒写盘轮转日志。现在非法值打印错误并以退出码 2 结束（合法范围 1..604800 秒，>7 天仍钳到 7 天）。
+- **已可见面板被事件刷新时不再闪烁**：`um_toast_win_show` 此前无条件重置 `alpha=0` 重启淡入，面板已可见时收到设备事件会整窗先变全透明再 130ms 淡回；现在只有首次显示才淡入。
 
 ### Changed
 
 - 触摸抬手时清除遗留的悬停高亮（触摸没有悬停态），避免与鼠标悬停状态互相残留；真实鼠标的下一次移动会自然恢复。
+- 新增 `WM_DISPLAYCHANGE`/`WM_SETTINGCHANGE` 时可见面板/通知重锚（`um_toast_win_reanchor`）：改分辨率/换显示器/任务栏位置变化后，可见窗口不再停在旧坐标直到下一个事件。
+- "复制路径"剪贴板被其他程序占用时给出错误通知，不再静默无反应。
 
 ## [2.6.4] · 2026-11-28
 
