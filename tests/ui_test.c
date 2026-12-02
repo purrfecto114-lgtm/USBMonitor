@@ -1006,6 +1006,108 @@ int main(void)
         CHECK(dl.n == 0);
     }
 
+    printf("== 29. 触摸/鼠标双路径等价：每个交互面两条输入路径同一动作 ==\n");
+    {
+        um_toast_model mq;
+        um_toast_win *wq;
+        int k, before, wx, wy;
+        memset(&mq, 0, sizeof mq);
+        snprintf(mq.headline, sizeof mq.headline, "%s", "USB 设备监控");
+        for (k = 0; k < 2; k++) {
+            mq.rows[k].kind = UM_KIND_USB_STORAGE;
+            mq.rows[k].openable = 1;
+            mq.rows[k].pct = -1;
+            snprintf(mq.rows[k].title, sizeof mq.rows[k].title, "U盘 %d", k);
+            snprintf(mq.rows[k].letters[0], 4, "%c:", 'E' + k);
+            mq.rows[k].n_letters = 1;
+        }
+        mq.n_rows = 2;
+
+        /* 每个用例从新窗口出发（互不污染状态）：触摸走 WM_TOUCH 屏幕坐标
+         * 路径，鼠标走 WM_LBUTTONUP 客户区路径，动作与行号必须一致。
+         * 坐标与第 6 节（纯鼠标）完全相同。触摸坐标依赖 show 之后的最新
+         * 窗口原点——每次 tap 前重新读 geometry。 */
+        {
+            const struct { int x, y, act, row; const char *name; } cases[] = {
+                { 440 - UM_UI_PAD - 59, 230 - UM_UI_PAD - 21, UM_ACT_OPEN, 0, "打开U盘" },
+                { 412, 29, UM_ACT_CLOSE, -1, "右上角✖" },
+                { 200, 100, UM_ACT_OPEN_ROW, 0, "行" },
+                { 16 + 45, 230 - UM_UI_PAD - 21, UM_ACT_TOGGLE_EXPAND, -1, "展开" },
+            };
+            for (k = 0; k < 4; k++) {
+                /* 触摸路径 */
+                wq = um_toast_win_new(&mq, &theme, 1, 0, 0, on_action, NULL);
+                CHECK(wq != NULL);
+                um_toast_win_show(wq);
+                shim_window_geometry(&wx, &wy, NULL, NULL);
+                shim_touch_reset();
+                g_last_act = -1; g_last_row = -99; before = g_n_acts;
+                shim_touch_push(TOUCHEVENTF_DOWN, (wx + cases[k].x) * 100,
+                                (wy + cases[k].y) * 100, 9);
+                shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+                shim_touch_push(TOUCHEVENTF_UP, (wx + cases[k].x) * 100,
+                                (wy + cases[k].y) * 100, 9);
+                shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+                CHECK(g_last_act == cases[k].act);
+                CHECK(g_last_row == cases[k].row);
+                um_toast_win_destroy(wq);
+                /* 鼠标路径：同一交互面、同一动作 */
+                wq = um_toast_win_new(&mq, &theme, 1, 0, 0, on_action, NULL);
+                CHECK(wq != NULL);
+                um_toast_win_show(wq);
+                g_last_act = -1; g_last_row = -99;
+                shim_send(TEST_HWND, WM_LBUTTONUP, 0,
+                          (LPARAM)(cases[k].x | (cases[k].y << 16)));
+                CHECK(g_last_act == cases[k].act);
+                CHECK(g_last_row == cases[k].row);
+                CHECK(g_n_acts == before + 2);      /* 两条路径各恰一次 */
+                um_toast_win_destroy(wq);
+            }
+        }
+
+        /* 点空区：有行的面板空区无语义，两条路径都不产生动作。 */
+        wq = um_toast_win_new(&mq, &theme, 1, 0, 0, on_action, NULL);
+        CHECK(wq != NULL);
+        um_toast_win_show(wq);
+        shim_window_geometry(&wx, &wy, NULL, NULL);
+        before = g_n_acts;
+        shim_touch_reset();
+        shim_touch_push(TOUCHEVENTF_DOWN, (wx + 220) * 100, (wy + 60) * 100, 9);
+        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+        shim_touch_push(TOUCHEVENTF_UP, (wx + 220) * 100, (wy + 60) * 100, 9);
+        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+        shim_send(TEST_HWND, WM_LBUTTONUP, 0, (LPARAM)(220 | (60 << 16)));
+        CHECK(g_n_acts == before);
+        um_toast_win_destroy(wq);
+
+        /* 行菜单等价：触摸长按 与 鼠标右键 弹出同一菜单，同一结果。 */
+        wq = um_toast_win_new(&mq, &theme, 1, 0, 0, on_action, NULL);
+        CHECK(wq != NULL);
+        um_toast_win_show(wq);
+        shim_window_geometry(&wx, &wy, NULL, NULL);
+        shim_set_next_menu_result(4);
+        g_last_act = -1; g_last_row = -99;
+        shim_touch_reset();
+        shim_touch_push(TOUCHEVENTF_DOWN, (wx + 200) * 100, (wy + 100) * 100, 9);
+        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+        shim_send(TEST_HWND, WM_TIMER, 3, 0);
+        shim_touch_push(TOUCHEVENTF_UP, (wx + 200) * 100, (wy + 100) * 100, 9);
+        shim_send(TEST_HWND, WM_TOUCH, 1, 1);
+        CHECK(g_last_act == UM_ACT_EJECT);
+        CHECK(g_last_row == 0);
+        um_toast_win_destroy(wq);
+
+        wq = um_toast_win_new(&mq, &theme, 1, 0, 0, on_action, NULL);
+        CHECK(wq != NULL);
+        um_toast_win_show(wq);
+        shim_set_next_menu_result(4);
+        g_last_act = -1; g_last_row = -99;
+        shim_send(TEST_HWND, WM_RBUTTONUP, 0, (LPARAM)(200 | (100 << 16)));
+        CHECK(g_last_act == UM_ACT_EJECT);
+        CHECK(g_last_row == 0);
+        um_toast_win_destroy(wq);
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }
