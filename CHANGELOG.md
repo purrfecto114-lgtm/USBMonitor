@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.6.6] · 2026-12-02
+
+### Changed
+
+- **“显示其他设备”关闭时，其他设备的热插拔不再弹面板**：此前拓展坞/网卡/HID
+  等非存储设备的接入或移除也会触发面板并显示“本轮设备变化 +X 接入 −Y 移除”，
+  但开关关闭时面板根本不显示这些设备——为看不见的设备弹提示是纯打扰（用户
+  反馈：拔掉非存储设备弹“−1 移除”）。现在只有开关开启才把其他设备的变化计入
+  汇总并触发面板；存储设备的提示完全不受影响。统计逻辑从宿主内联代码提取为
+  `um_enum_others_delta()`（纯函数，可单测），行为与原实现一致。
+
+### Added
+
+- ui_test 第 29 节「触摸/鼠标双路径等价」：“打开U盘”/行/右上角✖/展开/空区/
+  行菜单（触摸长按 vs 鼠标右键）在每个交互面上经 `WM_TOUCH` 与 `WM_LBUTTONUP`
+  两条输入路径驱动，动作与行号逐一断言一致（+36 checks）。
+- enum_test 第 14 节：其他设备变化计数——存储增减不掺入、无变化 0/0、
+  NULL/空表安全、输出指针可空（+7 checks）。
+
 ## [2.6.5] · 2026-11-30
 
 ### Fixed
