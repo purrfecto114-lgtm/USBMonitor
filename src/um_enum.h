@@ -29,6 +29,11 @@ int um_enum_collect(um_evidence *out, int max);
 int um_scan_windows(um_snapshot *snap, um_evidence *out, int max);
 void um_enum_snapshot(const um_evidence *out, int n, um_snapshot *snap);
 int um_enum_to_model(const um_evidence *evs, int n, um_toast_model *out);
+/* 两轮证据之间非存储设备（HUB/网卡/HID 等）的接入/移除计数（2.6.6）。
+ * added/removed 可为 NULL；prev/cur 可为 NULL（对应 0 条）。 */
+void um_enum_others_delta(const um_evidence *prev, int n_prev,
+                          const um_evidence *cur, int n_cur,
+                          int *added, int *removed);
 int um_enum_letter_disk(char letter);
 unsigned long um_enum_eject(const char *instance_id);
 

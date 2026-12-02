@@ -377,6 +377,52 @@ int main(void)
         CHECK(dl.n > 0 && dl.n <= 256);
     }
 
+    printf("== 14. others delta：非存储设备接入/移除计数（面板标语数据源）==\n");
+    {
+        um_evidence stor_a = {0}, stor_b = {0}, hub = {0}, hid = {0};
+        um_evidence before[2], after[2];
+        int added = -1, removed = -1;
+
+        stor_a.tags = UM_TAG_USB | UM_TAG_STORAGE;
+        stor_b.tags = UM_TAG_USB | UM_TAG_STORAGE;
+        hub.tags = UM_TAG_USB | UM_TAG_HUB;
+        hid.tags = UM_TAG_USB | UM_TAG_HID;
+        um_copy_str(stor_a.instance_id, sizeof stor_a.instance_id, "STORAGE-A");
+        um_copy_str(stor_b.instance_id, sizeof stor_b.instance_id, "STORAGE-B");
+        um_copy_str(hub.instance_id, sizeof hub.instance_id, "USB\\VID_05AC&PID_0001\\HUB");
+        um_copy_str(hid.instance_id, sizeof hid.instance_id, "USB\\VID_05AC&PID_0002\\PEN");
+
+        /* {存储A, HID} → {存储B, HUB}：存储 B 接入与存储 A 移除不掺入
+         * （扫描层单独计数），其他设备只数 +HUB −PEN。 */
+        before[0] = stor_a; before[1] = hid;
+        after[0] = stor_b;  after[1] = hub;
+        um_enum_others_delta(before, 2, after, 2, &added, &removed);
+        CHECK(added == 1 && removed == 1);
+
+        /* 仅存储设备增减 → 0/0（其他设备计数不掺入存储变化）。 */
+        before[0] = stor_a;
+        after[0] = stor_b;  after[1] = stor_a;
+        um_enum_others_delta(before, 1, after, 2, &added, &removed);
+        CHECK(added == 0 && removed == 0);
+
+        /* 无变化 → 0/0。 */
+        before[0] = hub; before[1] = hid;
+        after[0] = hub;  after[1] = hid;
+        um_enum_others_delta(before, 2, after, 2, &added, &removed);
+        CHECK(added == 0 && removed == 0);
+
+        /* NULL / 空表安全；输出指针可空。 */
+        um_enum_others_delta(NULL, 0, before, 2, &added, &removed);
+        CHECK(added == 2 && removed == 0);
+        um_enum_others_delta(before, 2, NULL, 0, &added, &removed);
+        CHECK(added == 0 && removed == 2);
+        um_enum_others_delta(NULL, 0, NULL, 0, &added, &removed);
+        CHECK(added == 0 && removed == 0);
+        added = removed = -1;
+        um_enum_others_delta(before, 2, after, 2, NULL, NULL);
+        CHECK(added == -1 && removed == -1);
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

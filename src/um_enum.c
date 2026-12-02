@@ -341,3 +341,33 @@ unsigned long um_enum_eject(const char *instance_id)
         !usb_node(node, &eject) || !eject) return CR_NO_SUCH_DEVNODE;
     return CM_Request_Device_EjectW(eject, NULL, veto, MAX_PATH, 0);
 }
+
+/* ------------------------------------------------------------- 变化统计 -- */
+
+static int others_present(const um_evidence *items, int n, const char *id)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (!strcmp(items[i].instance_id, id)) return 1;
+    return 0;
+}
+
+/* 统计两轮证据之间“其他设备”（HUB / 网卡 / HID 等非存储设备）的接入与
+ * 移除数量，按 instance_id 匹配。存储设备的增减由扫描层单独计数并传给
+ * 宿主，这里只补非存储部分。宿主在托盘“显示其他设备”开启时把结果汇进
+ * 面板标语（“+X 接入 −Y 移除”）；关闭时不调用——面板根本不显示这些
+ * 设备，也不应为看不见的设备弹提示。prev/cur 可为 NULL（对应 0 条）。 */
+void um_enum_others_delta(const um_evidence *prev, int n_prev,
+                          const um_evidence *cur, int n_cur,
+                          int *added, int *removed)
+{
+    int i, adds = 0, gone = 0;
+    for (i = 0; i < n_cur; i++)
+        if (!(cur[i].tags & UM_TAG_STORAGE) &&
+            !others_present(prev, n_prev, cur[i].instance_id)) adds++;
+    for (i = 0; i < n_prev; i++)
+        if (!(prev[i].tags & UM_TAG_STORAGE) &&
+            !others_present(cur, n_cur, prev[i].instance_id)) gone++;
+    if (added) *added = adds;
+    if (removed) *removed = gone;
+}

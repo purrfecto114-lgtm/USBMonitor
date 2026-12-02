@@ -332,22 +332,12 @@ void um_gui_shutdown(um_gui *g)
     g->gui_thread = g->wake_event = g->ready_event = g->listener = NULL;
 }
 
-static int contains(const um_evidence *items, int n, const char *id)
-{
-    int i;
-    for (i = 0; i < n; i++) {
-        if (!strcmp(items[i].instance_id, id)) return 1;
-    }
-    return 0;
-}
-
 void um_gui_win_refresh(um_gui *g, const um_evidence *evidence, int n,
                         int added, int removed)
 {
     static um_evidence previous[UM_EVID_MAX];
     static int last_n = -1;
     panel_update *update = malloc(sizeof *update);
-    int i;
     if (!update) return;
 
     if (last_n < 0 && getenv("USBMON_PANEL_TEST")) {
@@ -366,14 +356,12 @@ void um_gui_win_refresh(um_gui *g, const um_evidence *evidence, int n,
         um_enum_to_model(test, 4, &update->model);
         update->show = 1;
     } else {
-        if (last_n >= 0) {
-            for (i = 0; i < n; i++)
-                if (!(evidence[i].tags & UM_TAG_STORAGE) &&
-                    !contains(previous, last_n, evidence[i].instance_id)) added++;
-            for (i = 0; i < last_n; i++)
-                if (!(previous[i].tags & UM_TAG_STORAGE) &&
-                    !contains(evidence, n, previous[i].instance_id)) removed++;
-        }
+        /* 其他设备（HUB/网卡/HID）的热插拔只有在“显示其他设备”开启时才
+         * 计数并弹面板（2.6.6）：开关关闭时面板根本不显示它们
+         * （um_toast_row_is_storage 过滤），为看不见的设备弹“−1 移除”
+         * 是纯打扰。存储设备的提示不受影响。 */
+        if (last_n >= 0 && show_others_pref)
+            um_enum_others_delta(previous, last_n, evidence, n, &added, &removed);
         um_enum_to_model(evidence, n, &update->model);
         update->show = added || removed;
         if (update->show) {
