@@ -1108,6 +1108,108 @@ int main(void)
         um_toast_win_destroy(wq);
     }
 
+    printf("== 30. USB 图标几何：任意 DPI 尺寸无撕裂（共享锚点构造）==\n");
+    {
+        int sizes[] = { 12, 14, 16, 18, 19, 21, 23, 25, 27, 28,
+                        30, 31, 34, 37, 42, 45, 50, 56, 64 };
+        int si;
+        /* 旧公式实证：分叉尖端 (43%,44%) 与竖杆角 (47%,42%) 是两个独立截断
+         * 算式，在 w=37（约 200% DPI 的行图标）下错开 2px —— 用户看到的
+         * “不同 DPI 图标撕裂”。修复后这两点必须是同一个锚点。 */
+        {
+            int x = 5, y = 7, w = 37, h = 37;
+            int old_tip_x = x + w * 43 / 100, old_tip_y = y + h * 44 / 100;
+            int stem_lx = x + w * 47 / 100, stem_ty = y + h * 42 / 100;
+            CHECK(old_tip_x != stem_lx || old_tip_y != stem_ty);
+        }
+        for (si = 0; si < (int)(sizeof sizes / sizeof sizes[0]); si++) {
+            int w = sizes[si], h = sizes[si] + si % 3;
+            int x = 3 + si, y = 5;
+            int dxc, dyc;
+            um_icon_geom g;
+            um_ui_usb_icon_geometry(x, y, w, h, &g);
+            /* 连接性：分叉线两端精确落在横杆 / 竖杆角点上（构造保证）。 */
+            CHECK(g.fork[0][0] == g.bar_x && g.fork[0][1] == g.bar_y);
+            CHECK(g.fork[0][2] == g.stem_x && g.fork[0][3] == g.stem_y);
+            CHECK(g.fork[1][0] == g.bar_x + g.bar_w && g.fork[1][1] == g.bar_y);
+            CHECK(g.fork[1][2] == g.stem_x + g.stem_w && g.fork[1][3] == g.stem_y);
+            /* 竖杆穿过横杆（重叠区非空）。 */
+            CHECK(g.stem_x < g.bar_x + g.bar_w && g.bar_y < g.stem_y + g.stem_h);
+            /* 布局不变量：部件在壳体内、插口在壳体上方、触点在插口内。 */
+            CHECK(g.shell_x <= g.stem_x &&
+                  g.stem_x + g.stem_w <= g.shell_x + g.shell_w);
+            CHECK(g.shell_x <= g.bar_x &&
+                  g.bar_x + g.bar_w <= g.shell_x + g.shell_w);
+            CHECK(g.socket_y + g.socket_h <= g.shell_y);
+            CHECK(g.socket_x <= g.slot_x[0] &&
+                  g.slot_x[0] + g.slot_w <= g.socket_x + g.socket_w);
+            CHECK(g.socket_x <= g.slot_x[1] &&
+                  g.slot_x[1] + g.slot_w <= g.socket_x + g.socket_w);
+            /* 实心矩形全部非退化。 */
+            CHECK(g.shell_w > 0 && g.shell_h > 0);
+            CHECK(g.socket_w > 0 && g.socket_h > 0);
+            CHECK(g.slot_w > 0 && g.slot_h > 0);
+            CHECK(g.stem_w > 0 && g.bar_w > 0 && g.bar_h > 0);
+            /* 角标在图标边界内。 */
+            CHECK(g.badge_x >= x && g.badge_y >= y &&
+                  g.badge_x + g.badge_w <= x + w &&
+                  g.badge_y + g.badge_h <= y + h);
+            /* 笔宽随尺寸缩放且至少 1，分叉笔不细于壳体笔。 */
+            CHECK(g.pen_w >= 1 && g.fork_w >= g.pen_w && g.mark_w >= 1);
+            /* 左右对称（镜像构造）：竖杆/横杆中心 == 图标中心（±1px 舍入）。 */
+            dxc = (g.stem_x + g.stem_w / 2) - (x + w / 2); if (dxc < 0) dxc = -dxc;
+            dyc = (g.bar_x + g.bar_w / 2) - (x + w / 2);   if (dyc < 0) dyc = -dyc;
+            CHECK(dxc <= 1 && dyc <= 1);
+        }
+        /* NULL 输出指针安全。 */
+        um_ui_usb_icon_geometry(0, 0, 21, 21, NULL);
+    }
+
+    printf("== 31. 消息时间戳：摘要行右端可选显示（默认关）==\n");
+    {
+        um_toast_model mt;
+        um_toast_state st2;
+        um_drawlist dl2;
+        um_theme th31;
+        int i, has_time;
+
+        memset(&mt, 0, sizeof mt);
+        snprintf(mt.headline, sizeof mt.headline, "%s", "USB 已连接");
+        snprintf(mt.summary, sizeof mt.summary, "%s", "Kingston (E:) 已接入");
+        um_toast_state_init(&st2, 0);
+        um_theme_resolve(&th31, "dark", 1);
+        um_toast_layout(&mt, &st2, &th31, 440, 148, &dl2);
+
+        has_time = 0;
+        for (i = 0; i < dl2.n; i++)
+            if (dl2.items[i].kind == UM_D_TEXT &&
+                strcmp(dl2.items[i].text, "14:32:05") == 0) has_time = 1;
+        CHECK(has_time == 0);                       /* 默认不显示时间 */
+        for (i = 0; i < dl2.n; i++)
+            if (dl2.items[i].kind == UM_D_TEXT &&
+                strstr(dl2.items[i].text, "Kingston") &&
+                dl2.items[i].x == 16 + 12)
+                CHECK(dl2.items[i].w == 440 - 2 * 16 - 12);   /* 不让位 */
+
+        mt.show_time = 1;
+        snprintf(mt.time_str, sizeof mt.time_str, "%s", "14:32:05");
+        memset(&dl2, 0, sizeof dl2);
+        um_toast_layout(&mt, &st2, &th31, 440, 148, &dl2);
+        has_time = 0;
+        for (i = 0; i < dl2.n; i++) {
+            if (dl2.items[i].kind != UM_D_TEXT) continue;
+            if (strcmp(dl2.items[i].text, "14:32:05") == 0) {
+                has_time = 1;
+                /* 时间戳贴右缘：右边缘 = width - PAD - 8 */
+                CHECK(dl2.items[i].x + dl2.items[i].w == 440 - 16 - 8);
+            }
+            if (strstr(dl2.items[i].text, "Kingston") &&
+                dl2.items[i].x == 16 + 12)
+                CHECK(dl2.items[i].w == 440 - 2 * 16 - 12 - 78);  /* 让位 78px */
+        }
+        CHECK(has_time == 1);
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

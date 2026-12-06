@@ -11,6 +11,7 @@
 
 enum {
     ID_PANEL = 1, ID_RESCAN, ID_LOG, ID_CONFIG, ID_STARTUP, ID_QUIT, ID_OTHERS,
+    ID_MSGTIME,
     ID_OPEN = 100, ID_REVEAL = 130, ID_EJECT = 160
 };
 
@@ -19,6 +20,7 @@ enum {
  * equivalent of a static assert (negative array size on mismatch). */
 typedef char um_tray_id_panel_check[(ID_PANEL == UM_TRAY_ID_PANEL) ? 1 : -1];
 typedef char um_tray_id_others_check[(ID_OTHERS == UM_TRAY_ID_OTHERS) ? 1 : -1];
+typedef char um_tray_id_msgtime_check[(ID_MSGTIME == UM_TRAY_ID_MSGTIME) ? 1 : -1];
 
 typedef struct {
     int disk;
@@ -30,6 +32,7 @@ static um_gui *app;
 static UINT taskbar_created;
 static HICON icon;
 static int in_menu, eject_pending;
+static double eject_started_at;   /* 兜底：完成消息丢失时 60s 后解除占用 */
 
 FILE *um_win_test_output(const char *variable)
 {
@@ -50,9 +53,13 @@ void um_tray_test_log(const char *key, const char *detail)
     fclose(f);
 }
 
-/* ---- "显示其他设备" preference (HKCU\Software\USBMonitor\ShowOthers) ---- */
+/* ---- 托盘偏好（HKCU\Software\USBMonitor）：show_others / show_msgtime ---- */
+
+/* 注册表键：偏好都放在这一个键下（原为两处重复内联字符串）。 */
+static const wchar_t reg_key[] = L"Software\\USBMonitor";
 
 static int show_others_pref;
+static int show_msgtime_pref;
 
 static int tray_test_mode(void)
 {
@@ -63,7 +70,7 @@ static int load_show_others(void)
 {
     DWORD value = 0, size = sizeof value;
     if (tray_test_mode()) return 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\USBMonitor", L"ShowOthers",
+    if (RegGetValueW(HKEY_CURRENT_USER, reg_key, L"ShowOthers",
                      RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
         return 0;
     return value ? 1 : 0;
@@ -72,7 +79,24 @@ static int load_show_others(void)
 static void save_show_others(int on)
 {
     if (tray_test_mode()) return;
-    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\USBMonitor", L"ShowOthers",
+    RegSetKeyValueW(HKEY_CURRENT_USER, reg_key, L"ShowOthers",
+                    REG_DWORD, &on, sizeof on);
+}
+
+static int load_show_msgtime(void)
+{
+    DWORD value = 0, size = sizeof value;
+    if (tray_test_mode()) return 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, reg_key, L"ShowMsgTime",
+                     RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
+        return 0;
+    return value ? 1 : 0;
+}
+
+static void save_show_msgtime(int on)
+{
+    if (tray_test_mode()) return;
+    RegSetKeyValueW(HKEY_CURRENT_USER, reg_key, L"ShowMsgTime",
                     REG_DWORD, &on, sizeof on);
 }
 
@@ -82,6 +106,15 @@ void um_tray_toggle_show_others(void)
     save_show_others(show_others_pref);
     um_gui_win_set_show_others(show_others_pref);
     um_tray_test_log("others", show_others_pref ? "on" : "off");
+}
+
+/* 2.6.7：托盘“在通知中显示时间”开关（默认关）。 */
+void um_tray_toggle_show_msgtime(void)
+{
+    show_msgtime_pref = !show_msgtime_pref;
+    save_show_msgtime(show_msgtime_pref);
+    um_gui_win_set_show_time(show_msgtime_pref);
+    um_tray_test_log("msgtime", show_msgtime_pref ? "on" : "off");
 }
 
 static void dump_menu(FILE *f, HMENU menu, int depth)
@@ -225,7 +258,13 @@ void um_tray_eject(const char *instance)
 {
     eject_job *job;
     uintptr_t thread;
-    if (eject_pending) return;
+    if (eject_pending) {
+        /* 完成消息丢失兜底（PostMessageW 失败时 eject_pending 会永久卡 1，
+         * 之后所有“安全弹出”灰到底）：超过 60s 未收到 UMWM_EJECT_DONE
+         * 就解除占用，允许重新发起。 */
+        if (um_monotonic() - eject_started_at < 60.0) return;
+        eject_pending = 0;
+    }
     job = malloc(sizeof *job);
     if (!job) {
         um_gui_win_notice("无法发起弹出", "请稍后再试。", 2);
@@ -240,6 +279,7 @@ void um_tray_eject(const char *instance)
         return;
     }
     eject_pending = 1;
+    eject_started_at = um_monotonic();
     CloseHandle((HANDLE)thread);
     um_gui_win_notice("正在安全弹出", "等待 Windows 完成设备移除请求。", 0);
 }
@@ -339,6 +379,8 @@ static void right_menu(void)
     AppendMenuW(menu, MF_STRING, ID_RESCAN, L"立即重新扫描");
     AppendMenuW(menu, MF_STRING | (show_others_pref ? MF_CHECKED : 0),
                 ID_OTHERS, L"显示其他设备");
+    AppendMenuW(menu, MF_STRING | (show_msgtime_pref ? MF_CHECKED : 0),
+                ID_MSGTIME, L"在通知中显示时间");
     AppendMenuW(menu, MF_STRING, ID_LOG, L"打开日志目录");
     AppendMenuW(menu, MF_STRING, ID_CONFIG, L"打开配置目录");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -350,6 +392,7 @@ static void right_menu(void)
     case ID_PANEL: um_gui_win_open_panel(); break;
     case ID_RESCAN: SetEvent((HANDLE)app->wake_event); break;
     case ID_OTHERS: um_tray_toggle_show_others(); break;
+    case ID_MSGTIME: um_tray_toggle_show_msgtime(); break;
     case ID_LOG: open_directory(1); break;
     case ID_CONFIG: open_directory(0); break;
     case ID_STARTUP: {
@@ -392,6 +435,8 @@ void um_tray_install(HWND hwnd, um_gui *gui)
     if (!icon) icon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     show_others_pref = load_show_others();
     um_gui_win_set_show_others(show_others_pref);
+    show_msgtime_pref = load_show_msgtime();
+    um_gui_win_set_show_time(show_msgtime_pref);
     add_icon("icon_add");
 }
 

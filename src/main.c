@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -127,9 +128,14 @@ static void emit_add(um_logger *lg, const um_device *d, int baseline)
     parts[0] = '\0';
     for (i = 0; i < d->partition_count; i++) {
         char part[UM_NAME_MAX * 6];
+        int w;
         um_json_escape(d->partitions[i], part, sizeof part);
-        used += (size_t)snprintf(parts + used, sizeof parts - used, "%s\"%s\"",
-                                 i ? "," : "", part);
+        /* snprintf 返回值不钳制会在截断后让 used 越过 sizeof parts，
+         * 下一轮 sizeof parts - used 下溢成巨 size_t 直接越界写。 */
+        w = snprintf(parts + used, sizeof parts - used, "%s\"%s\"",
+                     i ? "," : "", part);
+        if (w < 0 || (size_t)w >= sizeof parts - used) break;   /* 截断即封顶 */
+        used += (size_t)w;
     }
     um_now_utc_iso(ts, sizeof ts);
     snprintf(full, sizeof full,
@@ -276,7 +282,10 @@ static void usage(FILE *out)
 "  --interval N       round interval in seconds (min 1, default 3600)\n"
 "  --once             run a single round and exit (cron / Task Scheduler)\n"
 "  --list             list external storage devices and exit\n"
-"  --log FILE         JSONL event log path (default: state dir/events.jsonl)\n"
+"  --log FILE         JSONL event log path (default: state dir/events.jsonl;\n"
+"                     every line carries a UTC \"ts\" timestamp)\n"
+"  --no-log           disable the JSONL event log (--verbose stderr still works)\n"
+"  --log-days N       prune rotated log files older than N days (default 1)\n"
 "  --hooks FILE       hooks config JSON (default: config dir/hooks.json)\n"
 "  --no-hooks         disable hooks entirely\n"
 "  --log-raw          log serial numbers verbatim (default: fingerprinted)\n"
@@ -309,6 +318,8 @@ static int run(int argc, char **argv)
     int once = 0, list_only = 0, verbose = 0, raw = 0;
     const char *log_path = NULL, *hooks_path = NULL, *sys_root = NULL;
     int no_hooks = 0;
+    int no_log = 0;
+    int log_days = 1;               /* --log-days：轮转文件保留天数（默认 1） */
     int no_hotpath = 0, force_baseline = 0;
 
     um_logger lg;
@@ -365,7 +376,8 @@ static int run(int argc, char **argv)
         else if (!strcmp(a, "--toast-secs") && i + 1 < argc) {
             char *endp = NULL;
             long v = strtol(argv[++i], &endp, 10);
-            if (endp && *endp == '\0' && v >= 1 && v <= 600) gui.toast_ttl = (int)v;
+            if (endp && *endp == '\0' && v >= UM_TOAST_SECS_MIN &&
+                v <= UM_TOAST_SECS_MAX) gui.toast_ttl = (int)v;
         }
         else if (!strcmp(a, "--interval") && i + 1 < argc) {
             char *endp = NULL;
@@ -380,9 +392,22 @@ static int run(int argc, char **argv)
                         argv[i]);
                 return 2;
             }
-            interval_s = (v > 86400 * 7) ? 86400 * 7 : (int)v;
+            interval_s = (v > UM_INTERVAL_MAX_S) ? UM_INTERVAL_MAX_S : (int)v;
         }
         else if (!strcmp(a, "--log") && i + 1 < argc) log_path = argv[++i];
+        else if (!strcmp(a, "--no-log")) no_log = 1;
+        else if (!strcmp(a, "--log-days") && i + 1 < argc) {
+            char *endp = NULL;
+            long v = strtol(argv[++i], &endp, 10);
+            if (!endp || *endp != '\0' || v < 1 || v > UM_LOG_DAYS_MAX) {
+                win_cli_console_attach();
+                fprintf(stderr,
+                        "usbmon: invalid --log-days '%s' (need days, 1..3650)\n",
+                        argv[i]);
+                return 2;
+            }
+            log_days = (int)v;
+        }
         else if (!strcmp(a, "--hooks") && i + 1 < argc) hooks_path = argv[++i];
         else if (!strcmp(a, "--sys-root") && i + 1 < argc) sys_root = argv[++i];
         else {
@@ -432,22 +457,30 @@ static int run(int argc, char **argv)
         hooks_path = defaulthooks;
     }
 
-    if (um_log_open(&lg, log_path, raw, verbose) != 0) {
+    if (um_log_open(&lg, no_log ? NULL : log_path, raw, verbose) != 0) {
         win_cli_console_attach();
         fprintf(stderr, "usbmon: cannot open log %s: %s\n", log_path, strerror(errno));
         um_single_instance_release();
         return 1;
     }
+    if (!no_log) {
+        /* 保留期清理（默认 1 天）：删掉超龄的轮转文件，记一条 info。 */
+        int pruned = um_log_prune(log_path, log_days, (long long)time(NULL));
+        if (pruned > 0) {
+            char detail[64];
+            snprintf(detail, sizeof detail, "pruned %d old log file(s), keep %dd",
+                     pruned, log_days);
+            emit_meta(&lg, "info", detail);
+        }
+    }
 
     /* hooks */
     if (no_hooks) {
-        hk.hooks_disabled = 1;
         hk.count = 0;
         hk.reap_n = 0;
         hk.fired_n = 0;
     } else if (um_hooks_load(&hk, hooks_path) != 0) {
         /* parse error already reported; run with hooks off */
-        hk.hooks_disabled = 1;
         hk.count = 0;
     }
 

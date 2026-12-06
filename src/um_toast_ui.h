@@ -116,6 +116,8 @@ typedef struct {
     int        n_storage;                  /* 其中存储设备行数                */
     int        n_volumes;                  /* 卷总数（用于副标题）            */
     int        overview;
+    int        show_time;                  /* 1 = 摘要行右端显示消息时间（2.6.7）*/
+    char       time_str[24];               /* 宿主填 "14:32:05"（本地时间）     */
 } um_toast_model;
 
 /* -------------------------------------------------------------- 交互状态 -- */
@@ -157,6 +159,23 @@ typedef enum {
 } um_ui_hit;
 
 /* ------------------------------------------------------------ 绘制图元层 -- */
+
+/* USB 图标的物理像素几何（2.6.7）。所有部件坐标从共享锚点派生：分叉线
+ * 端点就是竖杆/横杆的角点本身、右半部分由左半镜像而来——任意 DPI 缩放
+ * 出的窗口尺寸下，部件之间构造性无缝，不会再出现独立百分比截断造成的
+ * 撕裂。笔宽随 min(w,h) 缩放。Win32 / 将来其他后端共用同一几何。 */
+typedef struct {
+    int shell_x, shell_y, shell_w, shell_h, shell_r;  /* 外壳（圆角矩形） */
+    int socket_x, socket_y, socket_w, socket_h, socket_r; /* 顶部插口     */
+    int slot_x[2], slot_y, slot_w, slot_h;            /* 两个金属触点     */
+    int stem_x, stem_y, stem_w, stem_h;               /* 三叉竖杆         */
+    int bar_x, bar_y, bar_w, bar_h;                   /* 三叉横杆         */
+    int fork[2][4];                    /* 两条分叉线 x1,y1 → x2,y2        */
+    int badge_x, badge_y, badge_w, badge_h;           /* 状态角标圆       */
+    int pen_w, fork_w, mark_w;                        /* 描边笔宽         */
+} um_icon_geom;
+
+void um_ui_usb_icon_geometry(int x, int y, int w, int h, um_icon_geom *g);
 
 typedef enum {
     UM_D_RECT, UM_D_ROUNDRECT, UM_D_LINE, UM_D_TEXT, UM_D_ICON
@@ -202,6 +221,7 @@ typedef struct {
 #define UM_UI_COLLAPSED_H    230
 #define UM_UI_EXPANDED_H     430
 #define UM_UI_MARGIN         18   /* 距屏幕工作区边缘 */
+#define UM_UI_ROW_TOP        90   /* 行区顶 y（布局与触摸滚动区共用锚点） */
 
 /* 计算窗口内容高度（未乘缩放）。 */
 int  um_toast_rows_visible(const um_toast_model *m, const um_toast_state *s, int height);

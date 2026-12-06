@@ -3,6 +3,58 @@
 All notable changes to this project are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.6.7] · 2026-12-06
+
+### Fixed
+
+- **不同 DPI 下设备概览的 USB 图标撕裂**：图标各部件原用独立的整数百分比
+  公式定位（分叉线端点 `w*43/100` 对竖杆角 `w*47/100`），图标宽度随 DPI
+  缩放时部件间错开 1-2px——约 200% DPI 的行图标缺口达 2px。现在几何统一
+  由 `um_ui_usb_icon_geometry()` 生成：相连部件共享同一锚点（构造性无缝）、
+  右半镜像、四舍五入、描边笔宽随尺寸缩放；ui_test 第 30 节对 19 种尺寸
+  断言全部连接性不变量。
+- “本轮设备变化 +X 接入 −Y 移除”横幅在开启“显示其他设备”时不可见：
+  布局优先显示 `summary_all`（恒非空），横幅只写入了 `summary`。现在两处
+  同步写入。
+- 托盘“在通知中显示时间”在扫描面板阶段会把常驻的“正在扫描设备”面板
+  覆盖成空的 0 行信息框（缺 `inventory_ready` 保护）。
+- 偏好变量（显示其他设备 / 显示时间）GUI 线程写、扫描线程读，改为
+  `volatile` 防止编译器跨轮缓存。
+- Linux 侧超过 64 块设备时整轮扫描直接失败并每轮报 scan_failed；现与
+  Windows 侧一致：截断并继续。
+- 事件日志分区串拼接的 snprintf 返回值未钳制，截断后可下溢越界写
+  （潜伏，当前靠常量巧合封顶）；现在写满即封顶。
+- “安全弹出”完成消息（UMWM_EJECT_DONE）投递丢失会让 eject_pending 永久
+  卡 1、菜单永久灰掉；现在 60s 超时兜底解除占用。
+- 常驻手动面板（ttl 0）以 10fps 永久重绘纯耗电；非扫描时跳过重绘。
+
+### Changed
+
+- **“在通知中显示时间”选项**（托盘右键菜单，默认关，注册表 ShowMsgTime）：
+  开启后每条通知/面板在摘要行右端以小字显示消息产生的本地时刻。
+  Linux/POSIX 助手暂无该开关（模型字段默认关）。
+- **日志选项**：新增 `--no-log`（禁用 JSONL 文件日志，`--verbose` stderr
+  镜像不受影响）与 `--log-days N`（默认 1，启动时按修改时间清理超龄的
+  轮转文件 events.jsonl.1/.2/.3）。日志时间戳本就存在：每行 JSONL 的
+  `"ts"` 字段（UTC），`--help` 已注明。
+- **配置选项审计**（子代理审查后清理）：删除死字段 `um_gui.warned`、
+  冗余字段 `um_hooks.hooks_disabled`（与 `count == 0` 完全等价，含
+  `--no-hooks` 与解析失败路径）与只写不读的 `um_hooks.path`。其余 CLI
+  选项、hooks.json 键、注册表偏好、宏常量逐一核验全部有效；`gui.raw_serial`
+  标注为 POSIX-only（Windows 序列号来自证据层，不经该字段）。
+- **硬编码收编**：注册表键、interval 上限、toast 时长范围、日志“一天”、
+  字号/字重表（suggest_width 与 make_font 原为两处独立魔数）、触摸合成
+  鼠标抑制窗口/位移阈值、行区顶锚点 UM_UI_ROW_TOP（布局与触摸滚动区共用）、
+  文本行高、行菜单命令 ID、netlink/inotify 缓冲尺寸等改为命名常量。
+
+### Added
+
+- ui_test 第 30 节（图标几何不变量 ×19 尺寸 + 旧公式错位实证）、第 31 节
+  （消息时间戳布局：默认关/右对齐/摘要让位）；core_test 日志节（disabled
+  open、按龄清理、幂等、NULL 安全）。
+- 角标 ✓/✕ 线段经分析为单连续路径/独立笔画，无跨公式接缝，不属撕裂类，
+  保持原实现（决策记录）。
+
 ## [2.6.6] · 2026-12-02
 
 ### Changed

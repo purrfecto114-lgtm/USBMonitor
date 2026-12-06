@@ -117,6 +117,9 @@ static void rotate(um_logger *lg)
 int um_log_open(um_logger *lg, const char *path, int raw, int verbose)
 {
     memset(lg, 0, sizeof *lg);
+    /* path 为空 = --no-log（2.6.7）：禁用文件日志；verbose 时事件行仍镜像
+     * 到 stderr，um_log_line 对 fp==NULL 已有现成处理。 */
+    if (!path || !*path) return 0;
     if (strlen(path) >= sizeof lg->path) { errno = ENAMETOOLONG; return -1; }
     um_copy_str(lg->path, sizeof lg->path, path);
     lg->raw = raw;
@@ -124,6 +127,41 @@ int um_log_open(um_logger *lg, const char *path, int raw, int verbose)
     lg->fp = um_fopen(lg->path, UM_LOG_MODE);
     if (!lg->fp) return -1;
     return 0;
+}
+
+static long long file_mtime(const char *path)
+{
+#ifdef _WIN32
+    wchar_t wpath[512];
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!path) return -1;
+    memset(wpath, 0, sizeof wpath);
+    um_utf8_to_wide(path, wpath, 512);
+    if (!GetFileAttributesExW(wpath, GetFileExInfoStandard, &fa)) return -1;
+    return (((long long)fa.ftLastWriteTime.dwHighDateTime << 32) |
+            fa.ftLastWriteTime.dwLowDateTime) / 10000000LL - 11644473600LL;
+#else
+    struct stat st;
+    if (!path || stat(path, &st) != 0) return -1;
+    return (long long)st.st_mtime;
+#endif
+}
+
+int um_log_prune(const char *path, int days, long long now)
+{
+    char target[560];
+    int i, removed = 0;
+    long long cutoff;
+    if (!path || !*path || days <= 0) return 0;
+    cutoff = now - (long long)days * UM_LOG_DAY_SECONDS;
+    for (i = 1; i <= UM_LOG_KEEP; i++) {
+        long long mt;
+        snprintf(target, sizeof target, "%s.%d", path, i);
+        mt = file_mtime(target);
+        if (mt < 0 || mt >= cutoff) continue;
+        if (remove_file(target) == 0) removed++;
+    }
+    return removed;
 }
 
 void um_log_close(um_logger *lg)

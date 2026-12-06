@@ -187,9 +187,12 @@ int um_scan_platform(um_snapshot *snap, const char *sys_root)
         if (!is_usb && !(removable == 1 && str_prefix_in(dev, removable_prefixes)))
             continue;
 
-        if (snap->count >= UM_MAX_DEV || (unsigned long long)sectors > ULLONG_MAX / 512) {
-            closedir(d);
-            return -1;
+        if (snap->count >= UM_MAX_DEV ||
+            (unsigned long long)sectors > ULLONG_MAX / 512) {
+            /* 容量上限：像 Windows 侧一样截断并继续（保先发现的设备），
+             * 而不是整轮扫描失败——多盘阵列机器上一旦超限，监控会每轮
+             * 报 scan_failed 且完全哑掉。 */
+            continue;
         }
         dv = &snap->devs[snap->count];
         memset(dv, 0, sizeof *dv);

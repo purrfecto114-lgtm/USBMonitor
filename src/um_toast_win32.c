@@ -33,6 +33,12 @@
 #define UM_FADE_STEP       34
 #define UM_LONGPRESS_MS    550
 #define UM_ANIM_MS         160
+#define UM_TOUCH_SYNTH_MS  500    /* 抬手后合成鼠标消息的抑制窗口 */
+#define UM_TOUCH_SLOP_PX   8      /* 触摸位移判动阈值 */
+#define UM_UI_TEXT_LINE_H  22     /* 文本盒行高（设计 px） */
+
+/* 行右键菜单命令 ID（TrackPopupMenu 返回值）。 */
+enum { UM_ROWMENU_OPEN = 1, UM_ROWMENU_REVEAL, UM_ROWMENU_COPY, UM_ROWMENU_EJECT };
 
 struct um_toast_win {
     HWND             hwnd;
@@ -124,7 +130,7 @@ static int suppress_synth_mouse(const struct um_toast_win *w)
     if (!is_touch_mouse()) return 0;
     if (!w->touch_ever_seen) return 0;
     if (w->touch_active) return 1;
-    return (DWORD)(GetTickCount() - w->touch_up_tick) < 500;
+    return (DWORD)(GetTickCount() - w->touch_up_tick) < UM_TOUCH_SYNTH_MS;
 }
 
 /* 传给 make_font 的 DPI：等价于把字号直接乘 ui_factor，避免两套取整。 */
@@ -155,7 +161,17 @@ static const wchar_t *font_face(void)
     return L"Microsoft YaHei UI";
 }
 
-/* 与 1.1.1 usb_svg() 同构的 USB 图标：外壳 + trident + 右下角状态角标。 */
+/* 96DPI 基准字号/字重（UM_F_* 顺序）。suggest_width 与 make_font 共用
+ * 这两张表——原先两处独立魔数（16/12/13 vs 16/13/12/13/13），改字号
+ * 会漏同步。 */
+static const int UM_FONT_PX[UM_F_ROWTITLE + 1]   = { 16, 13, 12, 13, 13 };
+static const int UM_FONT_BOLD[UM_F_ROWTITLE + 1] = {  1,  0,  0,  1,  1 };
+
+/* 与 1.1.1 usb_svg() 同构的 USB 图标：外壳 + trident + 右下角状态角标。
+ * 2.6.7：几何来自 um_ui_usb_icon_geometry（共享锚点 + 左右镜像 + 笔宽
+ * 随 DPI 缩放）。旧的独立百分比截断（"w*43/100" 对 "w*47/100"）在图标
+ * 宽度随 DPI 变化时把分叉线与杆件错开 1-2px —— 用户看到的“不同 DPI
+ * 图标撕裂”。 */
 static void draw_usb_icon(HDC hdc, int x, int y, int w, int h,
                           const char *status, unsigned long badge_rgb,
                           unsigned long fg_rgb, int theme_light)
@@ -164,49 +180,54 @@ static void draw_usb_icon(HDC hdc, int x, int y, int w, int h,
     unsigned long shell_c  = theme_light ? 0xdfe8f4 : 0x2d3746;
     unsigned long socket_c = theme_light ? 0xf7fafd : 0x3d4a5c;
     unsigned long pen_c    = theme_light ? 0xb9c9dc : 0x55708f;
-    HBRUSH shell = CreateSolidBrush(cref(shell_c));
-    HBRUSH socket = CreateSolidBrush(cref(socket_c));
-    HBRUSH badge = CreateSolidBrush(cref(badge_rgb));
-    HBRUSH light = CreateSolidBrush(cref(fg_rgb));
-    HPEN   pen = CreatePen(PS_SOLID, 1, cref(pen_c));
-    HPEN   mark = CreatePen(PS_SOLID, 2, cref(0xffffff));
-    HPEN   oldp;
+    um_icon_geom g;
+    HBRUSH shell, socket, badge, light;
+    HPEN   pen, mark, oldp;
     HBRUSH oldb;
     int add = (status && strcmp(status, "add") == 0);
     int rm  = (status && (strcmp(status, "remove") == 0 ||
                           strcmp(status, "error") == 0));
 
+    um_ui_usb_icon_geometry(x, y, w, h, &g);
+    shell  = CreateSolidBrush(cref(shell_c));
+    socket = CreateSolidBrush(cref(socket_c));
+    badge  = CreateSolidBrush(cref(badge_rgb));
+    light  = CreateSolidBrush(cref(fg_rgb));
+    pen    = CreatePen(PS_SOLID, g.pen_w, cref(pen_c));
+    mark   = CreatePen(PS_SOLID, g.mark_w, cref(0xffffff));
+
     oldb = (HBRUSH)SelectObject(hdc, socket);
     oldp = (HPEN)SelectObject(hdc, pen);
-    RoundRect(hdc, x + w * 30 / 100, y, x + w * 70 / 100, y + h * 28 / 100,
-              w * 12 / 100, h * 12 / 100);
+    RoundRect(hdc, g.socket_x, g.socket_y,
+              g.socket_x + g.socket_w, g.socket_y + g.socket_h,
+              g.socket_r, g.socket_r);
     SelectObject(hdc, light);
-    Rectangle(hdc, x + w * 37 / 100, y + h * 7 / 100,
-              x + w * 46 / 100, y + h * 21 / 100);
-    Rectangle(hdc, x + w * 54 / 100, y + h * 7 / 100,
-              x + w * 63 / 100, y + h * 21 / 100);
+    Rectangle(hdc, g.slot_x[0], g.slot_y,
+              g.slot_x[0] + g.slot_w, g.slot_y + g.slot_h);
+    Rectangle(hdc, g.slot_x[1], g.slot_y,
+              g.slot_x[1] + g.slot_w, g.slot_y + g.slot_h);
 
     SelectObject(hdc, shell);
-    RoundRect(hdc, x + w * 20 / 100, y + h * 31 / 100,
-              x + w * 80 / 100, y + h * 95 / 100,
-              w * 20 / 100, h * 20 / 100);
+    RoundRect(hdc, g.shell_x, g.shell_y,
+              g.shell_x + g.shell_w, g.shell_y + g.shell_h,
+              g.shell_r, g.shell_r);
 
-    /* trident：竖 + 横 + 两条向下的分叉（用线段而非反向矩形：GDI 的
-     * Rectangle 要求 left<right/top<bottom，写反了只会画出一块实心） */
+    /* trident：竖 + 横 + 两条向下的分叉（分叉端点与杆件角点共享锚点，
+     * 任意尺寸下构造性无缝） */
     SelectObject(hdc, light);
-    Rectangle(hdc, x + w * 47 / 100, y + h * 42 / 100,
-              x + w * 53 / 100, y + h * 76 / 100);
-    Rectangle(hdc, x + w * 35 / 100, y + h * 52 / 100,
-              x + w * 65 / 100, y + h * 58 / 100);
+    Rectangle(hdc, g.stem_x, g.stem_y,
+              g.stem_x + g.stem_w, g.stem_y + g.stem_h);
+    Rectangle(hdc, g.bar_x, g.bar_y,
+              g.bar_x + g.bar_w, g.bar_y + g.bar_h);
     {
         /* 叉笔：命名创建、用完即删（原来 SelectObject(CreatePen(...)) 的写法
          * 每次泄漏 1 个 HPEN，长会话会耗尽 GDI 句柄配额） */
-        HPEN fork = CreatePen(PS_SOLID, 2, cref(fg_rgb));
+        HPEN fork = CreatePen(PS_SOLID, g.fork_w, cref(fg_rgb));
         HPEN prev = (HPEN)SelectObject(hdc, fork);
-        MoveToEx(hdc, x + w * 36 / 100, y + h * 51 / 100, NULL);
-        LineTo(hdc, x + w * 43 / 100, y + h * 44 / 100);
-        MoveToEx(hdc, x + w * 64 / 100, y + h * 51 / 100, NULL);
-        LineTo(hdc, x + w * 57 / 100, y + h * 44 / 100);
+        MoveToEx(hdc, g.fork[0][0], g.fork[0][1], NULL);
+        LineTo(hdc, g.fork[0][2], g.fork[0][3]);
+        MoveToEx(hdc, g.fork[1][0], g.fork[1][1], NULL);
+        LineTo(hdc, g.fork[1][2], g.fork[1][3]);
         SelectObject(hdc, prev);
         DeleteObject(fork);
     }
@@ -215,8 +236,8 @@ static void draw_usb_icon(HDC hdc, int x, int y, int w, int h,
     /* 角标：只有"接入/移除/错误"才画（原型里普通设备是纯图标，2.6.3） */
     if (add || rm) {
         SelectObject(hdc, badge);
-        Ellipse(hdc, x + w * 62 / 100, y + h * 56 / 100,
-                x + w * 98 / 100, y + h * 96 / 100);
+        Ellipse(hdc, g.badge_x, g.badge_y,
+                g.badge_x + g.badge_w, g.badge_y + g.badge_h);
         SelectObject(hdc, mark);
         if (add) {
             MoveToEx(hdc, x + w * 71 / 100, y + h * 76 / 100, NULL);
@@ -258,12 +279,10 @@ static void paint_toast(struct um_toast_win *w, HDC hdc)
                     w->width, w->height, &dl);
 
     if (w->font_dpi != dpi) {
-        for (i = 0; i < 5; i++) if (w->fonts[i]) DeleteObject(w->fonts[i]);
-        w->fonts[UM_F_TITLE] = make_font(16, dpi, 1, font_face());
-        w->fonts[UM_F_BODY] = make_font(13, dpi, 0, font_face());
-        w->fonts[UM_F_SMALL] = make_font(12, dpi, 0, font_face());
-        w->fonts[UM_F_BTN] = make_font(13, dpi, 1, font_face());
-        w->fonts[UM_F_ROWTITLE] = make_font(13, dpi, 1, font_face());
+        /* 96DPI 基准字号/字重见 UM_FONT_PX / UM_FONT_BOLD。 */
+        for (i = 0; i <= UM_F_ROWTITLE; i++) if (w->fonts[i]) DeleteObject(w->fonts[i]);
+        for (i = 0; i <= UM_F_ROWTITLE; i++)
+            w->fonts[i] = make_font(UM_FONT_PX[i], dpi, UM_FONT_BOLD[i], font_face());
         w->font_dpi = dpi;
     }
     old_font = (HFONT)SelectObject(mem, w->fonts[UM_F_BODY]);
@@ -332,7 +351,7 @@ static void paint_toast(struct um_toast_win *w, HDC hdc)
             SelectObject(mem, w->fonts[d->font]);
             SetTextColor(mem, cref(d->color));
             rc.left = x; rc.top = y;
-            rc.right = x + ww; rc.bottom = y + ui_scale(w, 22);
+            rc.right = x + ww; rc.bottom = y + ui_scale(w, UM_UI_TEXT_LINE_H);
             if (rc.right < rc.left) rc.right = rc.left;
             if (d->align == UM_A_RIGHT)       fmt |= DT_RIGHT;
             else if (d->align == UM_A_CENTER) fmt |= DT_CENTER;
@@ -472,12 +491,15 @@ static void show_row_menu(struct um_toast_win *w, int row, int x, int y)
     m = CreatePopupMenu();
     if (!m) return;
 
-    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED), 1, L"打开");
-    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED), 2,
-                L"在资源管理器中显示");
-    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED), 3, L"复制路径");
+    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED),
+                UM_ROWMENU_OPEN, L"打开");
+    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED),
+                UM_ROWMENU_REVEAL, L"在资源管理器中显示");
+    AppendMenuW(m, MF_STRING | (openable ? 0 : MF_GRAYED),
+                UM_ROWMENU_COPY, L"复制路径");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING | (ejectable ? 0 : MF_GRAYED), 4, L"安全弹出");
+    AppendMenuW(m, MF_STRING | (ejectable ? 0 : MF_GRAYED),
+                UM_ROWMENU_EJECT, L"安全弹出");
 
     pt.x = ui_scale(w, x); pt.y = ui_scale(w, y);
     ClientToScreen(w->hwnd, &pt);
@@ -493,10 +515,10 @@ static void show_row_menu(struct um_toast_win *w, int row, int x, int y)
         strcmp(original.path, w->model.rows[row].path) ||
         original.disk_number != w->model.rows[row].disk_number) return;
     switch (cmd) {
-    case 1: fire(w, UM_ACT_OPEN_ROW, row); break;
-    case 2: fire(w, UM_ACT_REVEAL, row);   break;
-    case 3: fire(w, UM_ACT_COPY, row);     break;
-    case 4: fire(w, UM_ACT_EJECT, row);    break;
+    case UM_ROWMENU_OPEN: fire(w, UM_ACT_OPEN_ROW, row); break;
+    case UM_ROWMENU_REVEAL: fire(w, UM_ACT_REVEAL, row); break;
+    case UM_ROWMENU_COPY: fire(w, UM_ACT_COPY, row); break;
+    case UM_ROWMENU_EJECT: fire(w, UM_ACT_EJECT, row); break;
     default: break;
     }
 }
@@ -694,7 +716,10 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
                  * 10fps 重建一次 drawlist（约 80KB）只在面板可见的 10 秒内发生。 */
                 if (w->model.scanning)
                     w->state.spinner_phase = (w->state.spinner_phase + 1) & 7;
-                InvalidateRect(hw, NULL, FALSE);
+                /* 常驻手动面板（ttl 0）且非扫描：没有需要逐帧变化的像素，
+                 * 跳过重绘——10fps 全量重建纯耗电（2.6.7）。 */
+                if (w->model.scanning || w->state.ttl_ms > 0)
+                    InvalidateRect(hw, NULL, FALSE);
             }
         } else if (wp == UM_TIMER_FADE) {
             w->alpha += UM_FADE_STEP;
@@ -819,7 +844,7 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
                 w->touch_moved = 0;
                 w->touch_long_fired = 0;
                 w->touch_scrolling = w->state.expanded &&
-                                     y >= 90 &&
+                                     y >= UM_UI_ROW_TOP &&
                                      y < w->height - UM_UI_PAD - UM_UI_BTN_H;
                 um_toast_pause(&w->state);
                 SetTimer(hw, UM_TIMER_LONGPRESS, UM_LONGPRESS_MS, NULL);
@@ -836,7 +861,8 @@ static LRESULT CALLBACK toast_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
                     InvalidateRect(hw, NULL, FALSE);
                 }
                 w->touch_last_y = y;
-                if (abs(x - w->touch_x) > 8 || abs(y - w->touch_y) > 8) {
+                if (abs(x - w->touch_x) > UM_TOUCH_SLOP_PX ||
+                    abs(y - w->touch_y) > UM_TOUCH_SLOP_PX) {
                     w->touch_moved = 1;
                     KillTimer(hw, UM_TIMER_LONGPRESS);
                 }
@@ -1160,7 +1186,8 @@ um_toast_win *um_toast_win_new(const um_toast_model *m, const um_theme *t,
 int um_toast_suggest_width(const um_toast_model *m)
 {
     const char *lines[3];
-    const int   px[3] = { 16, 12, 13 };
+    const int   px[3] = { UM_FONT_PX[UM_F_TITLE], UM_FONT_PX[UM_F_SMALL],
+                          UM_FONT_PX[UM_F_BODY] };
     uint16_t    buf[UM_UI_MAX_TEXT];
     HDC  dc;
     SIZE sz;

@@ -70,7 +70,6 @@ int um_hooks_load(um_hooks *hk, const char *path)
     hk->reap_n = 0;
     hk->fired_n = 0;
     if (!path || !*path) return 0;
-    um_copy_str(hk->path, sizeof hk->path, path);
 
     {
         FILE *file = um_fopen(path, "rb");
@@ -389,7 +388,7 @@ void um_hooks_dispatch(um_hooks *hk, const um_device *dev, const char *path_hint
     char argvbuf[UM_HOOK_MAX_ARGS][UM_HOOK_ARG_MAX];
     char *argv[UM_HOOK_MAX_ARGS] = {0};
 
-    if (hk->hooks_disabled || hk->count == 0) return;
+    if (hk->count == 0) return;   /* --no-hooks 与解析失败都落到 count == 0 */
 
     for (i = 0; i < hk->count; i++) {
         const um_hook *h = &hk->hooks[i];

@@ -273,7 +273,7 @@ static void push_line(um_drawlist *out, int x, int y, int dx, int dy,
     d->color = color; d->stroke = width > 0 ? width : 1; d->hit = hit;
 }
 
-static int row_top(void) { return 90; }
+static int row_top(void) { return UM_UI_ROW_TOP; }
 static int button_top(int height) { return height - UM_UI_PAD - UM_UI_BTN_H; }
 
 /* ------------------------------------------------------- 视图过滤（新增）-- */
@@ -525,8 +525,17 @@ void um_toast_layout(const um_toast_model *m, const um_toast_state *s,
             push_text(out, p + 12, 86, width - 2 * p - 12, UM_F_SMALL,
                       t->muted, UM_A_LEFT, m->status);
     } else if (m->status[0] || summary[0]) {
+        int line_w = width - 2 * p - 12;
+        /* 可选的消息时间（2.6.7）：摘要同一行右端小字，摘要为它让出宽度。
+         * 时间由宿主在构建模型时填入（消息产生的本地时刻）。 */
+        if (m->show_time && m->time_str[0]) {
+            push_text(out, width - p - 8 - 72, 65, 72, UM_F_SMALL,
+                      t->muted, UM_A_RIGHT, m->time_str);
+            line_w -= 78;
+            if (line_w < 60) line_w = 60;
+        }
         push_round(out, p, 62, 3, 18, accent, 2, UM_HIT_NONE);
-        push_text(out, p + 12, 63, width - 2 * p - 12, UM_F_BODY,
+        push_text(out, p + 12, 63, line_w, UM_F_BODY,
                   t->muted, UM_A_LEFT, m->status[0] ? m->status : summary);
     }
 
@@ -803,4 +812,77 @@ void um_ui_device_notice(um_dev_kind kind, char *out, size_t n)
         msg = "USB 设备已连接（类型未确定，无存储）"; break;
     }
     snprintf(out, n, "%s", msg);
+}
+
+/* ------------------------------------------------------------- 图标几何 -- */
+
+/* 四舍五入取 v 的 pct%。此前各部件用 "w*47/100" 这类独立截断算式，图标
+ * 宽度随 DPI 变化时分叉线端点与竖杆/横杆角点错开 1-2px —— 不同的 DPI
+ * 下图标“撕裂”。统一进位只是第一步，真正的修复是让相连部件共用同一
+ * 锚点（见 um_ui_usb_icon_geometry）。 */
+static int ipct(int v, int pct)
+{
+    return (v * pct + 50) / 100;
+}
+
+void um_ui_usb_icon_geometry(int x, int y, int w, int h, um_icon_geom *g)
+{
+    int minwh;
+    if (!g) return;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    memset(g, 0, sizeof *g);
+    minwh = w < h ? w : h;
+
+    /* 左右对称的部件：右边界一律用 w - 左偏移（镜像），与左侧同一舍入，
+     * 保证任何宽度下两半对称、居中。 */
+    g->shell_x = x + ipct(w, 20);
+    g->shell_w = w - ipct(w, 20) - ipct(w, 20);
+    g->shell_y = y + ipct(h, 31);
+    g->shell_h = ipct(h, 95) - ipct(h, 31);
+    g->shell_r = ipct(minwh, 20);
+
+    g->socket_x = x + ipct(w, 30);
+    g->socket_w = w - ipct(w, 30) - ipct(w, 30);
+    g->socket_y = y;
+    g->socket_h = ipct(h, 28);
+    g->socket_r = ipct(minwh, 12);
+
+    /* 触点：左 37..46，右为镜像；宽度用两端之差，不会出现 0 宽。 */
+    g->slot_x[0] = x + ipct(w, 37);
+    g->slot_w = ipct(w, 46) - ipct(w, 37);
+    g->slot_x[1] = x + w - ipct(w, 46) - g->slot_w;
+    g->slot_y = y + ipct(h, 7);
+    g->slot_h = ipct(h, 21) - ipct(h, 7);
+
+    /* 三叉：竖杆 42..76、横杆 52..58，水平方向镜像对称。极小尺寸（约
+     * 75% DPI 的 12-16px 图标）下镜像宽度会截成 0，竖杆至少保留 1px。 */
+    g->stem_x = x + ipct(w, 47);
+    g->stem_w = w - ipct(w, 47) - ipct(w, 47);
+    if (g->stem_w < 1) g->stem_w = 1;
+    g->stem_y = y + ipct(h, 42);
+    g->stem_h = ipct(h, 76) - ipct(h, 42);
+    g->bar_x = x + ipct(w, 35);
+    g->bar_w = w - ipct(w, 35) - ipct(w, 35);
+    g->bar_y = y + ipct(h, 52);
+    g->bar_h = ipct(h, 58) - ipct(h, 52);
+
+    /* 分叉线端点 = 横杆角点 / 竖杆角点本身：共享锚点，构造性无缝。 */
+    g->fork[0][0] = g->bar_x;              g->fork[0][1] = g->bar_y;
+    g->fork[0][2] = g->stem_x;             g->fork[0][3] = g->stem_y;
+    g->fork[1][0] = g->bar_x + g->bar_w;   g->fork[1][1] = g->bar_y;
+    g->fork[1][2] = g->stem_x + g->stem_w; g->fork[1][3] = g->stem_y;
+
+    /* 状态角标：62..98% 圆（非对称部件，按两端之差计算）。 */
+    g->badge_x = x + ipct(w, 62);
+    g->badge_w = ipct(w, 98) - ipct(w, 62);
+    g->badge_y = y + ipct(h, 56);
+    g->badge_h = ipct(h, 96) - ipct(h, 56);
+
+    /* 笔宽随尺寸缩放（原来固定 1/2 物理像素：高 DPI 下相对过细）。 */
+    g->pen_w = ipct(minwh, 5);
+    if (g->pen_w < 1) g->pen_w = 1;
+    g->fork_w = ipct(minwh, 9);
+    if (g->fork_w < 2) g->fork_w = 2;
+    g->mark_w = g->fork_w;
 }

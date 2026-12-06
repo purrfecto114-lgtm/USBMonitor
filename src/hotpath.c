@@ -14,6 +14,9 @@
 static int hot_fd = -1;
 static int mock_watch = -1;
 static char mock_block[1024];
+#define UM_HOT_MAX_BATCH    64    /* 单次唤醒最多处理的 uevent 批数 */
+#define UM_HOT_RECV_BUF     8192  /* netlink 接收缓冲 */
+#define UM_HOT_INOTIFY_BUF  4096  /* inotify 接收缓冲 */
 static const uint32_t mock_mask = IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM |
                                   IN_DELETE_SELF | IN_MOVE_SELF;
 
@@ -67,7 +70,7 @@ void um_hot_close(void)
 
 static int read_mock(void)
 {
-    union { struct inotify_event align; char bytes[4096]; } buffer;
+    union { struct inotify_event align; char bytes[UM_HOT_INOTIFY_BUF]; } buffer;
     ssize_t n = read(hot_fd, buffer.bytes, sizeof buffer.bytes);
     size_t offset = 0;
     if (n <= 0) return 0;
@@ -85,10 +88,10 @@ static int read_mock(void)
 static int read_kernel(void)
 {
     int changed = 0, batch;
-    for (batch = 0; batch < 64; batch++) {
+    for (batch = 0; batch < UM_HOT_MAX_BATCH; batch++) {
         struct sockaddr_nl from = {0};
         socklen_t from_len = sizeof from;
-        char data[8192];
+        char data[UM_HOT_RECV_BUF];
         ssize_t n = recvfrom(hot_fd, data, sizeof data, MSG_TRUNC,
                              (struct sockaddr *)&from, &from_len);
         if (n < 0) return changed || errno == ENOBUFS;

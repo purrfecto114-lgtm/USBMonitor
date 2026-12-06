@@ -15,7 +15,11 @@ static um_gui *app;
 static um_toast_win *panel, *notice;
 static um_toast_model inventory;
 static int inventory_ready;
-static int show_others_pref;    /* 托盘“显示其他设备”偏好（2.6.3） */
+/* 两个偏好在 GUI 线程写（托盘菜单）、扫描线程读（um_gui_win_refresh /
+ * fill_msg_time）。对齐 int 的单次读写各自原子；volatile 阻止编译器把
+ * 偏好缓存进寄存器跨轮复用（子代理审计指出的跨线程可见性风险）。 */
+static volatile int show_others_pref;   /* 托盘“显示其他设备”偏好（2.6.3） */
+static volatile int show_time_pref;     /* 托盘“在通知中显示时间”偏好（2.6.7） */
 
 const um_toast_model *um_gui_win_inventory(void)
 {
@@ -129,6 +133,30 @@ void um_gui_win_set_show_others(int on)
     if (um_toast_win_is_visible(panel)) place_notice();
 }
 
+/* 消息时间：宿主构建模型时填入消息产生的本地时刻（2.6.7）。 */
+static void fill_msg_time(um_toast_model *m)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    m->show_time = show_time_pref;
+    snprintf(m->time_str, sizeof m->time_str, "%02u:%02u:%02u",
+             (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
+}
+
+/* 托盘“在通知中显示时间”：模型级开关。当前面板是已构建模型的副本，
+ * 直接改写并刷新，让开关立即生效。 */
+void um_gui_win_set_show_time(int on)
+{
+    show_time_pref = on ? 1 : 0;
+    if (inventory_ready) fill_msg_time(&inventory);
+    /* 扫描面板阶段（inventory_ready==0）inventory 还是全零模型：拿它
+     * update 会把“正在扫描设备”常驻面板覆盖成空的 0 行信息框。 */
+    if (inventory_ready && panel) {
+        um_toast_win_update(panel, &inventory);
+        test_panel("show", -1, "");
+    }
+}
+
 static void notice_action(um_toast_action action, int row, void *user)
 {
     (void)row;
@@ -144,6 +172,7 @@ void um_gui_win_notice(const char *title, const char *body, int accent)
     um_copy_str(m.headline, sizeof m.headline, title);
     um_copy_str(m.summary, sizeof m.summary, body);
     m.accent_kind = accent;
+    fill_msg_time(&m);
     width = um_toast_suggest_width(&m);
     um_toast_system_theme(&theme);
     um_toast_win_destroy(notice);
@@ -242,6 +271,7 @@ static LRESULT CALLBACK listener_proc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         if (LOWORD(wp) == UM_TRAY_ID_PANEL) um_gui_win_open_panel();
         else if (LOWORD(wp) == UM_TRAY_ID_OTHERS) um_tray_toggle_show_others();
+        else if (LOWORD(wp) == UM_TRAY_ID_MSGTIME) um_tray_toggle_show_msgtime();
         return 0;
     case WM_SYSCOLORCHANGE:
     case WM_SETTINGCHANGE:
@@ -354,6 +384,7 @@ void um_gui_win_refresh(um_gui *g, const um_evidence *evidence, int n,
             { .disk_number = -1, .kind = UM_KIND_HID_PEN },
         };
         um_enum_to_model(test, 4, &update->model);
+        fill_msg_time(&update->model);
         update->show = 1;
     } else {
         /* 其他设备（HUB/网卡/HID）的热插拔只有在“显示其他设备”开启时才
@@ -363,9 +394,14 @@ void um_gui_win_refresh(um_gui *g, const um_evidence *evidence, int n,
         if (last_n >= 0 && show_others_pref)
             um_enum_others_delta(previous, last_n, evidence, n, &added, &removed);
         um_enum_to_model(evidence, n, &update->model);
+        fill_msg_time(&update->model);
         update->show = added || removed;
         if (update->show) {
             snprintf(update->model.summary, sizeof update->model.summary,
+                     "本轮设备变化   +%d 接入   −%d 移除", added, removed);
+            /* 布局在 show_others 开启时优先显示 summary_all（恒非空）：
+             * 横幅必须同步写入两处，否则“显示其他设备”模式下永远看不到。 */
+            snprintf(update->model.summary_all, sizeof update->model.summary_all,
                      "本轮设备变化   +%d 接入   −%d 移除", added, removed);
             update->model.accent_kind = added ? 1 : 3;
         }

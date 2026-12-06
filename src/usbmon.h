@@ -24,7 +24,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define UM_VERSION "2.6.6"
+#define UM_VERSION "2.6.7"
 
 /* ---- limits (defensive caps, same spirit as the original normalizers) ---- */
 #define UM_MAX_DEV          64      /* devices per snapshot            */
@@ -43,6 +43,11 @@
 #define UM_HOOK_TIMEOUT_S   60.0
 #define UM_LOG_ROTATE_BYTES (1024 * 1024)
 #define UM_LOG_KEEP         3
+#define UM_LOG_DAY_SECONDS  (24 * 60 * 60)  /* --log-days 的“一天”            */
+#define UM_LOG_DAYS_MAX     3650            /* 保留期上限（约 10 年）          */
+#define UM_INTERVAL_MAX_S   (86400 * 7)     /* --interval 上限（一周）         */
+#define UM_TOAST_SECS_MIN   1               /* --toast-secs 合法范围           */
+#define UM_TOAST_SECS_MAX   600
 #define UM_SLEEP_TICK_MS    200
 #define UM_HOT_SETTLE_MS    700     /* debounce between event wake and round */
 #define UM_GUI_TOAST_TTL_S  12      /* popup auto-dismiss                      */
@@ -106,6 +111,10 @@ int  um_log_open(um_logger *lg, const char *path, int raw, int verbose);
 void um_log_close(um_logger *lg);
 /* Rotation happens inside. `line` is one complete JSON object, no '\n'. */
 void um_log_line(um_logger *lg, const char *line);
+/* 启动清理（2.6.7，--log-days）：删除 path.N（N=1..UM_LOG_KEEP）中修改时间
+ * 早于 now - days*86400 的旧轮转文件；活动文件不动。days<=0 或 path 空时
+ * 不做任何事。返回删除的文件数。now 由调用方传入（time(NULL)），便于测试。 */
+int um_log_prune(const char *path, int days, long long now);
 void um_json_escape(const char *in, char *out, size_t out_n);
 
 /* --------------------------------------------------------------- json.c -- */
@@ -142,8 +151,8 @@ typedef struct {
 typedef struct {
     int       count;
     um_hook   hooks[UM_MAX_HOOKS];
-    int       hooks_disabled;               /* --no-hooks                    */
-    char      path[512];
+    /* hooks_disabled 字段已删（2.6.7）：--no-hooks 与解析失败都落到
+     * count == 0，dispatch 只看 count，单一真实来源。 */
     /* debounce + reaper runtime state */
     struct { char key[UM_KEY_MAX + UM_NAME_MAX]; double at; } fired[256];
     int fired_n;
@@ -193,9 +202,9 @@ int um_snapshot_match(const um_snapshot *snap, const um_device *dev);
 typedef struct {
     int  requested;      /* CLI: -1 auto, 0 off, 1 on                          */
     int  enabled;        /* runtime: GUI actually active                       */
-    int  raw_serial;     /* mirror --log-raw for display                       */
+    int  raw_serial;     /* mirror --log-raw for display (POSIX helper argv
+                              only; Windows GUI serials come from evidence) */
     int  toast_ttl;      /* auto-dismiss seconds                               */
-    int  warned;         /* emitted "unavailable" notice once                  */
 #ifndef _WIN32
     int  toasts[UM_GUI_MAX_TOASTS];   /* helper pids, 0 = empty             */
 #else
