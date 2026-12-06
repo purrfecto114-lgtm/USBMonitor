@@ -1,4 +1,4 @@
-# USBMonitor 2.6.0
+# USBMonitor
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
