@@ -10,7 +10,7 @@ Diagnostic notes cover baseline results, design trade-offs, tested scope and on-
 
 | Platform | Entry point | What you get |
 | --- | --- | --- |
-| Windows x64 | Double-click `bin/windows-amd64/usbmon.exe` | Left-click the tray icon for volumes and the device overview; right-click to rescan, toggle "Show other devices", open the log/config folders, manage login autostart or quit. |
+| Windows x64 | Double-click `bin/windows-amd64/usbmon.exe` | Left-click the tray icon for volumes and the device overview; right-click to rescan, toggle "Show other devices" or per-message timestamps, open the log/config folders, manage login autostart or quit. |
 | Linux x86-64 | `./bin/linux-amd64/usbmon` | Starts the static daemon. When X11 and Xft are available, `usbmon-toast` in the same directory shows notifications. |
 
 In a Windows terminal, replace `./usbmon` with `./usbmon.exe` below. The Windows executable uses the GUI subsystem, so automation should wait explicitly for process exit, for example PowerShell's `Start-Process -Wait -PassThru`.
@@ -30,7 +30,7 @@ In a Windows terminal, replace `./usbmon` with `./usbmon.exe` below. The Windows
 
 ## Device overview
 
-Windows drive letters, volumes and disks are counted separately. Several letters on one physical disk are merged into one row, and the capacity bar refers to the first accessible mount point. Drives without a letter, directory mounts, inaccessible volumes and readers positively identified as empty each show their own status. USB HID devices, network adapters and hubs never appear in notifications; they are shown in the overview only and hidden by default. Use "Show other devices" in the tray right-click menu to display them — the choice is remembered. The panel footer only keeps Expand/Collapse and Open USB drive. An expanded list can be scrolled; the arrow keys move to the selected device, Tab cycles controls, Enter activates an action and Esc hides the panel.
+Windows drive letters, volumes and disks are counted separately. Several letters on one physical disk are merged into one row, and the capacity bar refers to the first accessible mount point. Drives without a letter, directory mounts, inaccessible volumes and readers positively identified as empty each show their own status. USB HID devices, network adapters and hubs never appear in notifications; they are shown in the overview only and hidden by default. Use "Show other devices" in the tray right-click menu to display them — the choice is remembered. The panel footer only keeps Expand/Collapse and Open USB drive. An expanded list can be scrolled; the arrow keys move to the selected device, Tab cycles controls, Enter activates an action and Esc hides the panel. Every panel renders the same embedded icon as the tray (resampled by the OS at any DPI, so there is no tearing), with a small corner badge on add/remove/error notices.
 
 Right-click a device row to open the volume, reveal it in Explorer or copy its path. Eligible USB storage can also request a Windows safe-removal of the physical device. For composite devices or devices without proof of removable capability, use the Windows system tray ejection UI instead. Volume accessibility depends on the current user and driver state.
 

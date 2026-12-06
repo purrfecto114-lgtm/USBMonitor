@@ -22,6 +22,7 @@ typedef void *HBRUSH;
 typedef void *HPEN;
 typedef void *HFONT;
 typedef void *HMENU;
+typedef void *HICON;
 typedef void *HMODULE;
 typedef void *HKEY;
 typedef uint32_t DWORD;
@@ -260,6 +261,17 @@ BOOL     ClientToScreen(HWND hw, POINT *p);
 BOOL     ScreenToClient(HWND hw, POINT *p);
 BOOL     SystemParametersInfoW(UINT a, UINT b, void *c, UINT d);
 int      GetSystemMetrics(int i);
+/* 图标资源（2.6.8）：面板 USB 图标基座 = 托盘同源 exe 资源。shim 只给
+ * 稳定假句柄（同尺寸同句柄），不做像素级仿真。 */
+#define IMAGE_ICON        1
+#define LR_DEFAULTCOLOR   0x00000000
+#define DI_NORMAL         0x0003
+#define MAKEINTRESOURCEW(i) ((LPCWSTR)((ULONG_PTR)(i)))
+HICON    LoadImageW(HMODULE mod, LPCWSTR name, UINT type, int cx, int cy, UINT flags);
+HICON    LoadIconW(HMODULE mod, LPCWSTR name);
+BOOL     DrawIconEx(HDC dc, int x, int y, HICON icon, int w, int h,
+                    UINT step, HBRUSH brush, UINT flags);
+BOOL     DestroyIcon(HICON icon);
 HDC      GetDC(HWND hw);
 int      ReleaseDC(HWND hw, HDC dc);
 int      GetDeviceCaps(HDC dc, int idx);

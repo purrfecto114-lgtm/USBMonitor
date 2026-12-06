@@ -3,6 +3,26 @@
 All notable changes to this project are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.6.8] · 2026-12-06
+
+### Fixed
+
+- **面板 USB 图标与托盘统一，残余撕裂彻底消除**：2.6.7 把手绘图标的各部件
+  换成了共享锚点几何，但真实 DPI 下逐部件整数坐标依旧产生毛边，且重绘后
+  观感与托盘不一致（用户反馈“撕裂且被改变”）。现在面板基座直接使用托盘
+  同一内嵌资源（ID 1 = res/usbmon.ico，含 16/32/48/256 档）：`LoadImageW`
+  按物理目标尺寸取出 OS 重采样后的整幅位图、`DrawIconEx` 一次裁剪——
+  任何 DPI 都是一张完整的图，无接缝、与托盘同源。尺寸→HICON 缓存（8 项
+  上限）避免每帧重复加载。接入/移除/错误的右下角状态角标保留，几何仍由
+  `um_ui_usb_icon_geometry()` 提供（现仅服务角标）。
+
+### Changed
+
+- **文档**：README.md / README.zh-CN.md 标题去掉版本数字（版本以
+  `usbmon --version` 与 CHANGELOG 为准，标题不再需要同步）；设备概览章节
+  补充“面板图标与托盘同源、任意 DPI 无撕裂”的说明；托盘菜单描述补充
+  “在通知中显示时间”。
+
 ## [2.6.7] · 2026-12-06
 
 ### Fixed

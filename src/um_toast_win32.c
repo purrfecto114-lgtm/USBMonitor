@@ -167,78 +167,67 @@ static const wchar_t *font_face(void)
 static const int UM_FONT_PX[UM_F_ROWTITLE + 1]   = { 16, 13, 12, 13, 13 };
 static const int UM_FONT_BOLD[UM_F_ROWTITLE + 1] = {  1,  0,  0,  1,  1 };
 
-/* 与 1.1.1 usb_svg() 同构的 USB 图标：外壳 + trident + 右下角状态角标。
- * 2.6.7：几何来自 um_ui_usb_icon_geometry（共享锚点 + 左右镜像 + 笔宽
- * 随 DPI 缩放）。旧的独立百分比截断（"w*43/100" 对 "w*47/100"）在图标
- * 宽度随 DPI 变化时把分叉线与杆件错开 1-2px —— 用户看到的“不同 DPI
- * 图标撕裂”。 */
+/* 面板图标基座 = 托盘同一内嵌资源（ID 1 = res/usbmon.ico，含 16/32/48/256
+ * 档）。2.6.7 之前用 GDI 图元手绘：缩放后的逐部件整数坐标在真实 DPI 下
+ * 仍会出现缝隙/毛边，且观感与托盘不一致（用户反馈“撕裂且被改变”）。
+ * 现在 LoadImageW 按物理目标尺寸取出 OS 重采样后的整幅位图、DrawIconEx
+ * 一次裁剪：任何 DPI 都是一张完整的图——无接缝、与托盘完全同源。状态
+ * 角标（接入/移除/错误）仍叠加在右下角，几何取自 um_ui_usb_icon_geometry。 */
+
+/* 尺寸 → HICON 缓存（面板同时只有 2-3 种尺寸；满 8 项整体重建，界限明确），
+ * 避免每帧 10fps 重复 LoadImageW。 */
+static struct { int w, h; HICON icon; } g_glyph_cache[8];
+static int g_glyph_cache_n;
+
+static HICON tray_glyph(int w, int h)
+{
+    int i;
+    HICON icon;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    for (i = 0; i < g_glyph_cache_n; i++)
+        if (g_glyph_cache[i].w == w && g_glyph_cache[i].h == h)
+            return g_glyph_cache[i].icon;
+    /* 自有句柄（可缓存可销毁）；加载失败退回共享图标（不缓存不销毁）。 */
+    icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1),
+                             IMAGE_ICON, w, h, LR_DEFAULTCOLOR);
+    if (!icon)
+        return LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
+    if (g_glyph_cache_n == (int)(sizeof g_glyph_cache / sizeof g_glyph_cache[0])) {
+        for (i = 0; i < g_glyph_cache_n; i++) DestroyIcon(g_glyph_cache[i].icon);
+        g_glyph_cache_n = 0;
+    }
+    g_glyph_cache[g_glyph_cache_n].w = w;
+    g_glyph_cache[g_glyph_cache_n].h = h;
+    g_glyph_cache[g_glyph_cache_n].icon = icon;
+    g_glyph_cache_n++;
+    return icon;
+}
+
 static void draw_usb_icon(HDC hdc, int x, int y, int w, int h,
                           const char *status, unsigned long badge_rgb,
                           unsigned long fg_rgb, int theme_light)
 {
-    /* 浅色主题不能沿用暗色壳体（会像一块深色补丁）。 */
-    unsigned long shell_c  = theme_light ? 0xdfe8f4 : 0x2d3746;
-    unsigned long socket_c = theme_light ? 0xf7fafd : 0x3d4a5c;
-    unsigned long pen_c    = theme_light ? 0xb9c9dc : 0x55708f;
     um_icon_geom g;
-    HBRUSH shell, socket, badge, light;
-    HPEN   pen, mark, oldp;
-    HBRUSH oldb;
+    HICON glyph = tray_glyph(w, h);
     int add = (status && strcmp(status, "add") == 0);
     int rm  = (status && (strcmp(status, "remove") == 0 ||
                           strcmp(status, "error") == 0));
+    (void)fg_rgb;        /* 基座配色由资源位图决定；参数保留以稳定图元接口 */
+    (void)theme_light;
 
-    um_ui_usb_icon_geometry(x, y, w, h, &g);
-    shell  = CreateSolidBrush(cref(shell_c));
-    socket = CreateSolidBrush(cref(socket_c));
-    badge  = CreateSolidBrush(cref(badge_rgb));
-    light  = CreateSolidBrush(cref(fg_rgb));
-    pen    = CreatePen(PS_SOLID, g.pen_w, cref(pen_c));
-    mark   = CreatePen(PS_SOLID, g.mark_w, cref(0xffffff));
+    um_ui_usb_icon_geometry(x, y, w, h, &g);   /* 现在只服务状态角标 */
+    if (glyph) DrawIconEx(hdc, x, y, glyph, w, h, 0, NULL, DI_NORMAL);
 
-    oldb = (HBRUSH)SelectObject(hdc, socket);
-    oldp = (HPEN)SelectObject(hdc, pen);
-    RoundRect(hdc, g.socket_x, g.socket_y,
-              g.socket_x + g.socket_w, g.socket_y + g.socket_h,
-              g.socket_r, g.socket_r);
-    SelectObject(hdc, light);
-    Rectangle(hdc, g.slot_x[0], g.slot_y,
-              g.slot_x[0] + g.slot_w, g.slot_y + g.slot_h);
-    Rectangle(hdc, g.slot_x[1], g.slot_y,
-              g.slot_x[1] + g.slot_w, g.slot_y + g.slot_h);
-
-    SelectObject(hdc, shell);
-    RoundRect(hdc, g.shell_x, g.shell_y,
-              g.shell_x + g.shell_w, g.shell_y + g.shell_h,
-              g.shell_r, g.shell_r);
-
-    /* trident：竖 + 横 + 两条向下的分叉（分叉端点与杆件角点共享锚点，
-     * 任意尺寸下构造性无缝） */
-    SelectObject(hdc, light);
-    Rectangle(hdc, g.stem_x, g.stem_y,
-              g.stem_x + g.stem_w, g.stem_y + g.stem_h);
-    Rectangle(hdc, g.bar_x, g.bar_y,
-              g.bar_x + g.bar_w, g.bar_y + g.bar_h);
-    {
-        /* 叉笔：命名创建、用完即删（原来 SelectObject(CreatePen(...)) 的写法
-         * 每次泄漏 1 个 HPEN，长会话会耗尽 GDI 句柄配额） */
-        HPEN fork = CreatePen(PS_SOLID, g.fork_w, cref(fg_rgb));
-        HPEN prev = (HPEN)SelectObject(hdc, fork);
-        MoveToEx(hdc, g.fork[0][0], g.fork[0][1], NULL);
-        LineTo(hdc, g.fork[0][2], g.fork[0][3]);
-        MoveToEx(hdc, g.fork[1][0], g.fork[1][1], NULL);
-        LineTo(hdc, g.fork[1][2], g.fork[1][3]);
-        SelectObject(hdc, prev);
-        DeleteObject(fork);
-    }
-    SelectObject(hdc, oldp);
-
-    /* 角标：只有"接入/移除/错误"才画（原型里普通设备是纯图标，2.6.3） */
+    /* 角标：只有"接入/移除/错误"才画（原型里普通设备是纯图标，2.6.3）。
+     * 句柄命名创建、用完即删（2.6.1 修过的 GDI 泄漏教训）。 */
     if (add || rm) {
-        SelectObject(hdc, badge);
+        HBRUSH badge = CreateSolidBrush(cref(badge_rgb));
+        HPEN   mark  = CreatePen(PS_SOLID, g.mark_w, cref(0xffffff));
+        HBRUSH oldb  = (HBRUSH)SelectObject(hdc, badge);
+        HPEN   oldp  = (HPEN)SelectObject(hdc, mark);
         Ellipse(hdc, g.badge_x, g.badge_y,
                 g.badge_x + g.badge_w, g.badge_y + g.badge_h);
-        SelectObject(hdc, mark);
         if (add) {
             MoveToEx(hdc, x + w * 71 / 100, y + h * 76 / 100, NULL);
             LineTo(hdc, x + w * 78 / 100, y + h * 83 / 100);
@@ -250,10 +239,10 @@ static void draw_usb_icon(HDC hdc, int x, int y, int w, int h,
             LineTo(hdc, x + w * 72 / 100, y + h * 88 / 100);
         }
         SelectObject(hdc, oldp);
+        SelectObject(hdc, oldb);
+        DeleteObject(badge);
+        DeleteObject(mark);
     }
-    SelectObject(hdc, oldb);
-    DeleteObject(shell); DeleteObject(socket); DeleteObject(badge);
-    DeleteObject(light); DeleteObject(pen); DeleteObject(mark);
 }
 
 /* ------------------------------------------------------------- 绘制 ------- */

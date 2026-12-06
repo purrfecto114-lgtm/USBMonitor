@@ -949,3 +949,28 @@ BOOL DeviceIoControl(HANDLE h, DWORD code, void *in, DWORD in_sz,
 }
 
 BOOL CloseHandle(HANDLE h) { (void)h; return 1; }
+
+/* 图标资源桩（2.6.8）：同尺寸给同句柄，模拟 LoadImageW 的缓存语义。 */
+HICON LoadImageW(HMODULE mod, LPCWSTR name, UINT type, int cx, int cy, UINT flags)
+{
+    (void)mod; (void)name; (void)type; (void)flags;
+    if (cx < 1) cx = 1;
+    if (cy < 1) cy = 1;
+    return (HICON)(ULONG_PTR)(0x515000 + (ULONG_PTR)cx * 1024 + (ULONG_PTR)cy);
+}
+
+HICON LoadIconW(HMODULE mod, LPCWSTR name)
+{
+    (void)mod; (void)name;
+    return (HICON)(ULONG_PTR)0x5150;
+}
+
+BOOL DrawIconEx(HDC dc, int x, int y, HICON icon, int w, int h,
+                UINT step, HBRUSH brush, UINT flags)
+{
+    (void)dc; (void)x; (void)y; (void)icon; (void)w; (void)h;
+    (void)step; (void)brush; (void)flags;
+    return 1;
+}
+
+BOOL DestroyIcon(HICON icon) { (void)icon; return 1; }
