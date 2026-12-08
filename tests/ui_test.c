@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "usbmon.h"   /* 设置常量 UM_MSG_SECS / UM_LOG_DAYS（2.6.9） */
 
 #define TEST_HWND ((HWND)0x1234)
 
@@ -1165,49 +1166,39 @@ int main(void)
         um_ui_usb_icon_geometry(0, 0, 21, 21, NULL);
     }
 
-    printf("== 31. 消息时间戳：摘要行右端可选显示（默认关）==\n");
+    printf("== 31. 设置常量与摘要行排版（2.6.9：消息时间戳已移除）==\n");
     {
+        static const int secs[UM_MSG_SECS_N] = UM_MSG_SECS_LIST;
+        static const int days[UM_LOG_DAYS_CHOICES] = UM_LOG_DAYS_CHOICES_LIST;
         um_toast_model mt;
         um_toast_state st2;
         um_drawlist dl2;
         um_theme th31;
-        int i, has_time;
+        int i;
 
+        /* 消息停留时长/日志保留的可选值：升序、默认值在表内。 */
+        CHECK(UM_MSG_SECS_N == 5);
+        CHECK(UM_MSG_SECS_DEFAULT == 10);
+        CHECK(UM_LOG_DAYS_CHOICES == 4);
+        CHECK(UM_LOG_DAYS_DEFAULT == 1);
+        CHECK(secs[0] == 5 && secs[UM_MSG_SECS_N - 1] == 60);
+        CHECK(days[0] == UM_LOG_DAYS_DEFAULT);
+        CHECK(days[UM_LOG_DAYS_CHOICES - 1] <= UM_LOG_DAYS_MAX);
+        for (i = 1; i < UM_MSG_SECS_N; i++) CHECK(secs[i] > secs[i - 1]);
+        for (i = 1; i < UM_LOG_DAYS_CHOICES; i++) CHECK(days[i] > days[i - 1]);
+
+        /* 摘要行：没有时间戳选项后占满整行宽度（原 78px 让位逻辑已删）。 */
         memset(&mt, 0, sizeof mt);
         snprintf(mt.headline, sizeof mt.headline, "%s", "USB 已连接");
         snprintf(mt.summary, sizeof mt.summary, "%s", "Kingston (E:) 已接入");
         um_toast_state_init(&st2, 0);
         um_theme_resolve(&th31, "dark", 1);
         um_toast_layout(&mt, &st2, &th31, 440, 148, &dl2);
-
-        has_time = 0;
-        for (i = 0; i < dl2.n; i++)
-            if (dl2.items[i].kind == UM_D_TEXT &&
-                strcmp(dl2.items[i].text, "14:32:05") == 0) has_time = 1;
-        CHECK(has_time == 0);                       /* 默认不显示时间 */
         for (i = 0; i < dl2.n; i++)
             if (dl2.items[i].kind == UM_D_TEXT &&
                 strstr(dl2.items[i].text, "Kingston") &&
                 dl2.items[i].x == 16 + 12)
                 CHECK(dl2.items[i].w == 440 - 2 * 16 - 12);   /* 不让位 */
-
-        mt.show_time = 1;
-        snprintf(mt.time_str, sizeof mt.time_str, "%s", "14:32:05");
-        memset(&dl2, 0, sizeof dl2);
-        um_toast_layout(&mt, &st2, &th31, 440, 148, &dl2);
-        has_time = 0;
-        for (i = 0; i < dl2.n; i++) {
-            if (dl2.items[i].kind != UM_D_TEXT) continue;
-            if (strcmp(dl2.items[i].text, "14:32:05") == 0) {
-                has_time = 1;
-                /* 时间戳贴右缘：右边缘 = width - PAD - 8 */
-                CHECK(dl2.items[i].x + dl2.items[i].w == 440 - 16 - 8);
-            }
-            if (strstr(dl2.items[i].text, "Kingston") &&
-                dl2.items[i].x == 16 + 12)
-                CHECK(dl2.items[i].w == 440 - 2 * 16 - 12 - 78);  /* 让位 78px */
-        }
-        CHECK(has_time == 1);
     }
 
     printf("\n%d checks, %d failures\n", g_checks, g_fails);

@@ -116,8 +116,6 @@ typedef struct {
     int        n_storage;                  /* 其中存储设备行数                */
     int        n_volumes;                  /* 卷总数（用于副标题）            */
     int        overview;
-    int        show_time;                  /* 1 = 摘要行右端显示消息时间（2.6.7）*/
-    char       time_str[24];               /* 宿主填 "14:32:05"（本地时间）     */
 } um_toast_model;
 
 /* -------------------------------------------------------------- 交互状态 -- */

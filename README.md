@@ -10,7 +10,7 @@ Diagnostic notes cover baseline results, design trade-offs, tested scope and on-
 
 | Platform | Entry point | What you get |
 | --- | --- | --- |
-| Windows x64 | Double-click `bin/windows-amd64/usbmon.exe` | Left-click the tray icon for volumes and the device overview; right-click to rescan, toggle "Show other devices" or per-message timestamps, open the log/config folders, manage login autostart or quit. |
+| Windows x64 | Double-click `bin/windows-amd64/usbmon.exe` | Left-click the tray icon for volumes and the device overview; right-click to rescan, toggle "Show other devices", pick how long notifications stay on screen (5/10/15/30/60 s), toggle logging and its retention (1–30 days), open the log/config folders, manage login autostart or quit. |
 | Linux x86-64 | `./bin/linux-amd64/usbmon` | Starts the static daemon. When X11 and Xft are available, `usbmon-toast` in the same directory shows notifications. |
 
 In a Windows terminal, replace `./usbmon` with `./usbmon.exe` below. The Windows executable uses the GUI subsystem, so automation should wait explicitly for process exit, for example PowerShell's `Start-Process -Wait -PassThru`.

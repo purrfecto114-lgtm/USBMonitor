@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -114,6 +115,39 @@ static void rotate(um_logger *lg)
     (void)rename_file(lg->path, to);
 }
 
+/* ---- 运行期日志偏好（2.6.9 托盘设置项） ------------------------------ */
+/* 托盘“记录日志”开关与“日志保留时长”。GUI 线程写（托盘菜单）、扫描线程
+ * 读（写入口/清理）；对齐 int 单次读写各自原子，volatile 阻止寄存器缓存。 */
+static volatile int log_write_enabled = 1;
+static volatile int log_days_pref = UM_LOG_DAYS_DEFAULT;
+static volatile int log_cli_disabled_flag;   /* --no-log：托盘偏好不得覆盖 */
+static char log_path_store[560];             /* 托盘切换保留期时立即清理用 */
+
+void um_log_set_enabled(int on) { log_write_enabled = on ? 1 : 0; }
+int  um_log_enabled(void) { return log_write_enabled; }
+void um_log_cli_disabled_set(void) { log_cli_disabled_flag = 1; }
+int  um_log_cli_disabled(void) { return log_cli_disabled_flag; }
+int  um_log_days(void) { return log_days_pref; }
+
+void um_log_set_path(const char *path)
+{
+    if (path && *path) um_copy_str(log_path_store, sizeof log_path_store, path);
+    else log_path_store[0] = 0;
+}
+
+void um_log_set_days(int days)
+{
+    if (days < 1) days = 1;
+    if (days > UM_LOG_DAYS_MAX) days = UM_LOG_DAYS_MAX;
+    log_days_pref = days;
+}
+
+/* 托盘“日志保留时长”切换后立即清理超龄轮转文件（不必等到下次启动）。 */
+int um_log_prune_now(void)
+{
+    return um_log_prune(log_path_store, log_days_pref, (long long)time(NULL));
+}
+
 int um_log_open(um_logger *lg, const char *path, int raw, int verbose)
 {
     memset(lg, 0, sizeof *lg);
@@ -172,6 +206,8 @@ void um_log_close(um_logger *lg)
 
 void um_log_line(um_logger *lg, const char *line)
 {
+    /* 托盘“记录日志”关闭时静默跳过（文件句柄保留，重新开启即恢复）。 */
+    if (!log_write_enabled) return;
     if (!lg->fp) {
         if (lg->verbose) fprintf(stderr, "%s\n", line);
         return;

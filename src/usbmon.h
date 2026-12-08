@@ -24,7 +24,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define UM_VERSION "2.6.8"
+#define UM_VERSION "2.6.9"
 
 /* ---- limits (defensive caps, same spirit as the original normalizers) ---- */
 #define UM_MAX_DEV          64      /* devices per snapshot            */
@@ -45,12 +45,19 @@
 #define UM_LOG_KEEP         3
 #define UM_LOG_DAY_SECONDS  (24 * 60 * 60)  /* --log-days 的“一天”            */
 #define UM_LOG_DAYS_MAX     3650            /* 保留期上限（约 10 年）          */
+/* 托盘设置项的可选值（2.6.9）：消息窗口停留秒数与日志保留天数。 */
+#define UM_MSG_SECS_N       5               /* 5/10/15/30/60 秒               */
+#define UM_MSG_SECS_DEFAULT 10
+#define UM_MSG_SECS_LIST    { 5, 10, 15, 30, 60 }
+#define UM_LOG_DAYS_CHOICES 4               /* 1/3/7/30 天                    */
+#define UM_LOG_DAYS_DEFAULT 1
+#define UM_LOG_DAYS_CHOICES_LIST { 1, 3, 7, 30 }
 #define UM_INTERVAL_MAX_S   (86400 * 7)     /* --interval 上限（一周）         */
 #define UM_TOAST_SECS_MIN   1               /* --toast-secs 合法范围           */
 #define UM_TOAST_SECS_MAX   600
 #define UM_SLEEP_TICK_MS    200
 #define UM_HOT_SETTLE_MS    700     /* debounce between event wake and round */
-#define UM_GUI_TOAST_TTL_S  12      /* popup auto-dismiss                      */
+#define UM_GUI_TOAST_TTL_S  10      /* popup auto-dismiss（= 默认停留时长）     */
 #define UM_GUI_MAX_TOASTS   4       /* X11 windows and helper processes */
 
 /* ---------------------------------------------------------------- devices */
@@ -111,6 +118,16 @@ int  um_log_open(um_logger *lg, const char *path, int raw, int verbose);
 void um_log_close(um_logger *lg);
 /* Rotation happens inside. `line` is one complete JSON object, no '\n'. */
 void um_log_line(um_logger *lg, const char *line);
+/* 运行期日志偏好（2.6.9 托盘设置项）：gate 写入口与保留期。--no-log 时
+ * 置 cli_disabled，托盘偏好不得重新打开文件日志。 */
+void um_log_set_enabled(int on);
+int  um_log_enabled(void);
+void um_log_cli_disabled_set(void);
+int  um_log_cli_disabled(void);
+void um_log_set_path(const char *path);
+void um_log_set_days(int days);
+int  um_log_days(void);
+int  um_log_prune_now(void);
 /* 启动清理（2.6.7，--log-days）：删除 path.N（N=1..UM_LOG_KEEP）中修改时间
  * 早于 now - days*86400 的旧轮转文件；活动文件不动。days<=0 或 path 空时
  * 不做任何事。返回删除的文件数。now 由调用方传入（time(NULL)），便于测试。 */

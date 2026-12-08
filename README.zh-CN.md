@@ -10,7 +10,7 @@
 
 | 平台 | 入口 | 操作 |
 | --- | --- | --- |
-| Windows x64 | 双击 `bin/windows-amd64/usbmon.exe` | 托盘左键查看卷和设备概览，右键重新扫描、勾选“显示其他设备”或“在通知中显示时间”、打开日志与配置目录、管理自启动或退出。 |
+| Windows x64 | 双击 `bin/windows-amd64/usbmon.exe` | 托盘左键查看卷和设备概览，右键重新扫描、勾选“显示其他设备”、选择消息停留时长（5/10/15/30/60 秒）、开关日志与保留时长（1–30 天）、打开日志与配置目录、管理自启动或退出。 |
 | Linux x86-64 | `./bin/linux-amd64/usbmon` | 直接启动静态守护进程。有 X11 和 Xft 时，同目录下的 `usbmon-toast` 显示通知。 |
 
 在 Windows 终端中将下列命令里的 `./usbmon` 换成 `./usbmon.exe`。Windows 可执行文件使用 GUI 子系统，自动化脚本应显式等待进程退出，例如 PowerShell 的 `Start-Process -Wait -PassThru`。

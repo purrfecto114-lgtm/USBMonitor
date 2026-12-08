@@ -457,6 +457,13 @@ static int run(int argc, char **argv)
         hooks_path = defaulthooks;
     }
 
+    if (no_log) {
+        /* CLI 显式禁用文件日志：优先于托盘“记录日志”偏好（2.6.9）。 */
+        um_log_cli_disabled_set();
+        um_log_set_enabled(0);
+    }
+    um_log_set_days(log_days);
+    if (!no_log) um_log_set_path(log_path);
     if (um_log_open(&lg, no_log ? NULL : log_path, raw, verbose) != 0) {
         win_cli_console_attach();
         fprintf(stderr, "usbmon: cannot open log %s: %s\n", log_path, strerror(errno));
@@ -464,12 +471,12 @@ static int run(int argc, char **argv)
         return 1;
     }
     if (!no_log) {
-        /* 保留期清理（默认 1 天）：删掉超龄的轮转文件，记一条 info。 */
-        int pruned = um_log_prune(log_path, log_days, (long long)time(NULL));
+        /* 保留期清理（默认 1 天，托盘可改）：删掉超龄的轮转文件，记一条 info。 */
+        int pruned = um_log_prune(log_path, um_log_days(), (long long)time(NULL));
         if (pruned > 0) {
             char detail[64];
             snprintf(detail, sizeof detail, "pruned %d old log file(s), keep %dd",
-                     pruned, log_days);
+                     pruned, um_log_days());
             emit_meta(&lg, "info", detail);
         }
     }

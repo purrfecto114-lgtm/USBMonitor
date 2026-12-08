@@ -5,13 +5,16 @@
 #include <io.h>
 #include <process.h>
 #include <shellapi.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
 enum {
     ID_PANEL = 1, ID_RESCAN, ID_LOG, ID_CONFIG, ID_STARTUP, ID_QUIT, ID_OTHERS,
-    ID_MSGTIME,
+    ID_MSGSEC = 8,    /* radio 基址：8..12 = 5/10/15/30/60 秒 */
+    ID_LOGON = 13,    /* “记录日志”开关 */
+    ID_LOGDAYS = 14,  /* radio 基址：14..17 = 1/3/7/30 天 */
     ID_OPEN = 100, ID_REVEAL = 130, ID_EJECT = 160
 };
 
@@ -20,7 +23,9 @@ enum {
  * equivalent of a static assert (negative array size on mismatch). */
 typedef char um_tray_id_panel_check[(ID_PANEL == UM_TRAY_ID_PANEL) ? 1 : -1];
 typedef char um_tray_id_others_check[(ID_OTHERS == UM_TRAY_ID_OTHERS) ? 1 : -1];
-typedef char um_tray_id_msgtime_check[(ID_MSGTIME == UM_TRAY_ID_MSGTIME) ? 1 : -1];
+typedef char um_tray_id_msgsec_check[(ID_MSGSEC == UM_TRAY_ID_MSGSEC) ? 1 : -1];
+typedef char um_tray_id_logon_check[(ID_LOGON == UM_TRAY_ID_LOGON) ? 1 : -1];
+typedef char um_tray_id_logdays_check[(ID_LOGDAYS == UM_TRAY_ID_LOGDAYS) ? 1 : -1];
 
 typedef struct {
     int disk;
@@ -53,51 +58,57 @@ void um_tray_test_log(const char *key, const char *detail)
     fclose(f);
 }
 
-/* ---- 托盘偏好（HKCU\Software\USBMonitor）：show_others / show_msgtime ---- */
+/* ---- 托盘偏好（HKCU\Software\USBMonitor）----
+ * ShowOthers（2.6.3）与 MsgSecs / LogEnabled / LogDays（2.6.9）。
+ * 2.6.7 的 ShowMsgTime 已废弃（“在通知中显示时间”是对需求的误解，改为
+ * “消息停留时长”）；遗留注册表值不再读取、不迁移。 */
 
 /* 注册表键：偏好都放在这一个键下（原为两处重复内联字符串）。 */
 static const wchar_t reg_key[] = L"Software\\USBMonitor";
 
 static int show_others_pref;
-static int show_msgtime_pref;
+static int msg_secs_pref = UM_MSG_SECS_DEFAULT;
+static int log_on_pref = 1;
+static int log_days_pref = UM_LOG_DAYS_DEFAULT;
+
+static const int MSG_SECS[UM_MSG_SECS_N] = UM_MSG_SECS_LIST;
+static const int LOG_DAYS[UM_LOG_DAYS_CHOICES] = UM_LOG_DAYS_CHOICES_LIST;
 
 static int tray_test_mode(void)
 {
     return getenv("USBMON_PANEL_TEST") || getenv("USBMON_TRAY_TEST");
 }
 
-static int load_show_others(void)
+/* 通用 DWORD 读取：1 = 键存在（*out 为值）；0 = 不存在/测试模式。
+ * “存在才应用”让 CLI（--toast-secs/--no-log）在没有用户偏好时保持权威。 */
+static int load_reg_dword(const wchar_t *name, int *out)
 {
     DWORD value = 0, size = sizeof value;
     if (tray_test_mode()) return 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, reg_key, L"ShowOthers",
+    if (RegGetValueW(HKEY_CURRENT_USER, reg_key, name,
                      RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
         return 0;
+    *out = (int)value;
+    return 1;
+}
+
+static void save_reg_dword(const wchar_t *name, int v)
+{
+    if (tray_test_mode()) return;
+    RegSetKeyValueW(HKEY_CURRENT_USER, reg_key, name,
+                    REG_DWORD, &v, sizeof v);
+}
+
+static int load_show_others(void)
+{
+    int value = 0;
+    if (!load_reg_dword(L"ShowOthers", &value)) return 0;
     return value ? 1 : 0;
 }
 
 static void save_show_others(int on)
 {
-    if (tray_test_mode()) return;
-    RegSetKeyValueW(HKEY_CURRENT_USER, reg_key, L"ShowOthers",
-                    REG_DWORD, &on, sizeof on);
-}
-
-static int load_show_msgtime(void)
-{
-    DWORD value = 0, size = sizeof value;
-    if (tray_test_mode()) return 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, reg_key, L"ShowMsgTime",
-                     RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
-        return 0;
-    return value ? 1 : 0;
-}
-
-static void save_show_msgtime(int on)
-{
-    if (tray_test_mode()) return;
-    RegSetKeyValueW(HKEY_CURRENT_USER, reg_key, L"ShowMsgTime",
-                    REG_DWORD, &on, sizeof on);
+    save_reg_dword(L"ShowOthers", on);
 }
 
 void um_tray_toggle_show_others(void)
@@ -108,13 +119,53 @@ void um_tray_toggle_show_others(void)
     um_tray_test_log("others", show_others_pref ? "on" : "off");
 }
 
-/* 2.6.7：托盘“在通知中显示时间”开关（默认关）。 */
-void um_tray_toggle_show_msgtime(void)
+static int secs_index(int secs)
 {
-    show_msgtime_pref = !show_msgtime_pref;
-    save_show_msgtime(show_msgtime_pref);
-    um_gui_win_set_show_time(show_msgtime_pref);
-    um_tray_test_log("msgtime", show_msgtime_pref ? "on" : "off");
+    int i;
+    for (i = 0; i < UM_MSG_SECS_N; i++)
+        if (MSG_SECS[i] == secs) return i;
+    return -1;
+}
+
+static int days_index(int days)
+{
+    int i;
+    for (i = 0; i < UM_LOG_DAYS_CHOICES; i++)
+        if (LOG_DAYS[i] == days) return i;
+    return -1;
+}
+
+/* 消息停留时长：toast 窗口从出现到消失的自动关闭时间（秒，2.6.9）。 */
+static void apply_msg_secs(int secs)
+{
+    char detail[32];
+    if (secs_index(secs) < 0) return;
+    msg_secs_pref = secs;
+    save_reg_dword(L"MsgSecs", secs);
+    um_gui_win_set_toast_secs(secs);
+    snprintf(detail, sizeof detail, "%ds", secs);
+    um_tray_test_log("msg_secs", detail);
+}
+
+/* 日志保留时长：切换立即清理超龄轮转文件（um_log_prune_now）。 */
+static void apply_log_days(int days)
+{
+    char detail[32];
+    if (days_index(days) < 0) return;
+    log_days_pref = days;
+    save_reg_dword(L"LogDays", days);
+    um_log_set_days(days);
+    um_log_prune_now();
+    snprintf(detail, sizeof detail, "%dd", days);
+    um_tray_test_log("log_days", detail);
+}
+
+static void toggle_log_on(void)
+{
+    log_on_pref = !log_on_pref;
+    save_reg_dword(L"LogEnabled", log_on_pref);
+    um_log_set_enabled(log_on_pref);
+    um_tray_test_log("log_on", log_on_pref ? "on" : "off");
 }
 
 static void dump_menu(FILE *f, HMENU menu, int depth)
@@ -370,29 +421,68 @@ static void right_menu(void)
     const um_toast_model *model = um_gui_win_inventory();
     HMENU menu = CreatePopupMenu();
     wchar_t status[128];
+    int cmd;
     if (!menu) return;
     if (model) swprintf(status, 128, L"状态：已检测到 %d 个设备", model->n_rows);
     else wcscpy(status, L"状态：正在扫描设备");
+    /* 排版（2.6.9）：状态 → 主要动作 → 设置（含 radio 子菜单）→
+     * 目录/系统 → 退出，分隔线按语义分组。 */
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_PANEL, L"打开设备概览");
     AppendMenuW(menu, MF_STRING, ID_RESCAN, L"立即重新扫描");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | (show_others_pref ? MF_CHECKED : 0),
                 ID_OTHERS, L"显示其他设备");
-    AppendMenuW(menu, MF_STRING | (show_msgtime_pref ? MF_CHECKED : 0),
-                ID_MSGTIME, L"在通知中显示时间");
+    {
+        HMENU secs_menu = CreatePopupMenu();
+        int i, cur = secs_index(msg_secs_pref);
+        for (i = 0; i < UM_MSG_SECS_N; i++) {
+            wchar_t label[32];
+            swprintf(label, 32, L"%d 秒", MSG_SECS[i]);
+            AppendMenuW(secs_menu, MF_STRING | (i == cur ? MF_CHECKED : 0),
+                        ID_MSGSEC + i, label);
+        }
+        if (!AppendMenuW(menu, MF_POPUP, (UINT_PTR)secs_menu, L"消息停留时长"))
+            DestroyMenu(secs_menu);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING | (log_on_pref ? MF_CHECKED : 0),
+                ID_LOGON, L"记录日志");
+    {
+        HMENU days_menu = CreatePopupMenu();
+        int i, cur = days_index(log_days_pref);
+        for (i = 0; i < UM_LOG_DAYS_CHOICES; i++) {
+            wchar_t label[32];
+            swprintf(label, 32, L"%d 天", LOG_DAYS[i]);
+            AppendMenuW(days_menu, MF_STRING | (i == cur ? MF_CHECKED : 0),
+                        ID_LOGDAYS + i, label);
+        }
+        if (!AppendMenuW(menu, MF_POPUP, (UINT_PTR)days_menu, L"日志保留时长"))
+            DestroyMenu(days_menu);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_LOG, L"打开日志目录");
     AppendMenuW(menu, MF_STRING, ID_CONFIG, L"打开配置目录");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | (um_startup_enabled() ? MF_CHECKED : 0),
                 ID_STARTUP, L"随系统启动");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_QUIT, L"退出");
 
-    switch (popup(menu, "right")) {
+    cmd = popup(menu, "right");
+    if (cmd >= ID_MSGSEC && cmd < ID_MSGSEC + UM_MSG_SECS_N) {
+        apply_msg_secs(MSG_SECS[cmd - ID_MSGSEC]);
+        return;
+    }
+    if (cmd >= ID_LOGDAYS && cmd < ID_LOGDAYS + UM_LOG_DAYS_CHOICES) {
+        apply_log_days(LOG_DAYS[cmd - ID_LOGDAYS]);
+        return;
+    }
+    switch (cmd) {
     case ID_PANEL: um_gui_win_open_panel(); break;
     case ID_RESCAN: SetEvent((HANDLE)app->wake_event); break;
     case ID_OTHERS: um_tray_toggle_show_others(); break;
-    case ID_MSGTIME: um_tray_toggle_show_msgtime(); break;
+    case ID_LOGON: toggle_log_on(); break;
     case ID_LOG: open_directory(1); break;
     case ID_CONFIG: open_directory(0); break;
     case ID_STARTUP: {
@@ -435,8 +525,20 @@ void um_tray_install(HWND hwnd, um_gui *gui)
     if (!icon) icon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     show_others_pref = load_show_others();
     um_gui_win_set_show_others(show_others_pref);
-    show_msgtime_pref = load_show_msgtime();
-    um_gui_win_set_show_time(show_msgtime_pref);
+    {
+        /* 注册表值存在才应用：没有用户偏好时沿用 CLI/默认
+         * （--toast-secs、--no-log 保持权威）。 */
+        int v;
+        if (load_reg_dword(L"MsgSecs", &v)) apply_msg_secs(v);
+        if (load_reg_dword(L"LogEnabled", &v) && !um_log_cli_disabled()) {
+            log_on_pref = v ? 1 : 0;
+            um_log_set_enabled(log_on_pref);
+        }
+        if (load_reg_dword(L"LogDays", &v) && v >= 1 && v <= UM_LOG_DAYS_MAX) {
+            log_days_pref = v;
+            um_log_set_days(v);
+        }
+    }
     add_icon("icon_add");
 }
 

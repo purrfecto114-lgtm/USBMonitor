@@ -526,14 +526,6 @@ void um_toast_layout(const um_toast_model *m, const um_toast_state *s,
                       t->muted, UM_A_LEFT, m->status);
     } else if (m->status[0] || summary[0]) {
         int line_w = width - 2 * p - 12;
-        /* 可选的消息时间（2.6.7）：摘要同一行右端小字，摘要为它让出宽度。
-         * 时间由宿主在构建模型时填入（消息产生的本地时刻）。 */
-        if (m->show_time && m->time_str[0]) {
-            push_text(out, width - p - 8 - 72, 65, 72, UM_F_SMALL,
-                      t->muted, UM_A_RIGHT, m->time_str);
-            line_w -= 78;
-            if (line_w < 60) line_w = 60;
-        }
         push_round(out, p, 62, 3, 18, accent, 2, UM_HIT_NONE);
         push_text(out, p + 12, 63, line_w, UM_F_BODY,
                   t->muted, UM_A_LEFT, m->status[0] ? m->status : summary);
